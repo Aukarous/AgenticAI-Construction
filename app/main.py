@@ -1,10 +1,11 @@
 """FastAPI 入口，工作台与接口在同一来源提供，无需跨域配置。"""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import date
+from uuid import uuid4
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,11 +27,15 @@ from app.service import CoordinationService
 from app.workbook import MAX_BYTES, WorkbookError, parse_workbook
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """装配单项目服务，允许测试使用隔离的临时数据库。"""
+def create_app(
+    settings: Settings | None = None, *, restart: Callable[[], None] | None = None
+) -> FastAPI:
+    """装配单项目服务。仅由本机启动入口传入当前进程的重启回调。"""
     config = settings or Settings.from_env()
     repository = Repository(config)
     service = CoordinationService(repository)
+    instance = uuid4().hex
+    restarting = False
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -57,21 +62,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=codes[type(error)], content={"detail": str(error)})
 
     @api.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def workbench() -> str:
+    def workbench(response: Response) -> str:
         """仅服务版加载协调模块，独立 HTML 保持离线且不访问接口。"""
+        # 不允许外部站点把本机控制按钮嵌入其他页面。
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         assets = (
             '<link rel="stylesheet" href="/workbench/coordination.css">'
             '<script defer src="/workbench/coordination.js"></script>'
+            '<script defer src="/workbench/restart.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
     @router.get("/health")
-    def health() -> dict[str, str | bool]:
+    def health(response: Response) -> dict[str, str | bool]:
         """检查数据库表可读性，提示前端是否使用演示台账。"""
         with repository.transaction() as db:
             db.execute("SELECT id FROM reports LIMIT 1").fetchone()
+        response.headers["Cache-Control"] = "no-store"
+        if restart is not None:
+            response.headers["X-Workbench-Instance"] = instance
         return {"status": "ok", "demo": config.demo}
+
+    @router.post("/service/restart", status_code=202)
+    async def restart_service(request: Request, tasks: BackgroundTasks) -> dict[str, str]:
+        """只接受本机同源页面对当前实例的请求，发送响应后再开始退出。"""
+        nonlocal restarting
+        host = request.headers.get("host")
+        server = request.scope.get("server")
+        port = server[1] if server else None
+        suffix = "" if port == 80 else f":{port}"
+        if (
+            not request.client
+            or request.client.host != "127.0.0.1"
+            or port is None
+            or host not in {f"127.0.0.1{suffix}", f"localhost{suffix}"}
+            or request.headers.get("origin") != f"http://{host}"
+        ):
+            raise HTTPException(403, "只能从本机工作台重启服务")
+        if restart is None:
+            raise HTTPException(409, "当前启动方式未启用一键重启")
+        if request.headers.get("X-Workbench-Instance") != instance:
+            raise HTTPException(409, "服务实例已更换，请刷新页面")
+        # 同一事件循环中检查并置位，中间不让出执行权，避免多标签页重复触发。
+        if restarting:
+            raise HTTPException(409, "服务正在重启")
+        restarting = True
+        tasks.add_task(restart)
+        return {"status": "restarting"}
 
     @router.get("/issues")
     def issues() -> list[Issue]:

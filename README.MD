@@ -10,10 +10,20 @@
 
 ```powershell
 uv sync --locked
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+uv run python -m app.server
 ```
 
-打开 [设计协调](http://127.0.0.1:8000/#coordination) 或从 [工作台](http://127.0.0.1:8000/) 顶部进入。直接打开 `index.html` 仍为离线演示，不会连接数据库。
+打开 [设计协调](http://127.0.0.1:8010/#coordination) 或从 [工作台](http://127.0.0.1:8010/) 顶部进入。直接打开 `index.html` 仍为离线演示，不会连接数据库。
+
+### 一键重启
+
+点击工作台右上角的「重启服务」。启动程序会等待当前 Uvicorn 子进程处理完请求并退出，再用原端口启动新进程。页面检测到新进程并确认数据库可读后自动重连，保留当前页面和统计日。SQLite 中的周报、台账与复核记录不受影响。
+
+- 默认仅监听 `127.0.0.1:8010`。如需换端口，可运行 `uv run python -m app.server --port 8011`。端口被占用时启动程序会退出。
+- 若之前直接运行 `uvicorn app.main:app` 或使用 `--reload`，请先在原终端按 `Ctrl+C`，再用上方命令启动并刷新页面。普通 Uvicorn 模式下点击按钮会显示切换说明。需要停止整个服务时，在启动终端按 `Ctrl+C`。
+- 按钮重启后端进程。前端资源更新后请刷新浏览器。服务已经停止时需从终端重新启动。
+
+### 使用台账与周报
 
 1. 首次启动自动建立 `data/demo.sqlite3`，内含 6 项虚构问题和 3 项信息请求。选择统计日，展开各组核对明细，切换到「信息请求」查看待答复记录。
 2. 在「导入台账」下载 JSON 样例或选取 Excel 文件。只追加新编号，同一类记录编号重复时整批回滚。单次最多 1,000 条，工作台文件上限为 2 MiB。
@@ -42,11 +52,12 @@ JSON 顶层为对象，支持 `issues` 和 `rfis` 两个数组。Excel 使用同
 
 ### 服务接口
 
-在 [接口文档](http://127.0.0.1:8000/docs) 查看数据结构和调试请求。以下路径均以 `/api/v1` 开头。
+在 [接口文档](http://127.0.0.1:8010/docs) 查看数据结构和调试请求。以下路径均以 `/api/v1` 开头。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/health` | 检查存储和演示模式 |
+| POST | `/service/restart` | 仅限本机同源工作台，使用健康检查响应头 `X-Workbench-Instance` 指定本次实例，返回 202 后等待新实例就绪 |
 | GET | `/issues`、`/rfis` | 查看完整台账 |
 | POST | `/coordination/import`、`/coordination/import/excel` | 导入 JSON 或直接提交 xlsx 文件二进制内容 |
 | GET | `/coordination/statistics` | 查询分组及风险，可带 `as_of` 日期 |
@@ -61,7 +72,7 @@ JSON 顶层为对象，支持 `issues` 和 `rfis` 两个数组。Excel 使用同
 ```powershell
 uv run ruff check app tests
 uv run ruff format --check app tests
-uv run python -m pytest -q tests/test_api.py
+uv run python -m pytest -q
 
 # 浏览器验证使用本机 Chrome 和临时数据库，覆盖桌面与手机宽度。
 $env:RUN_BROWSER = "1"

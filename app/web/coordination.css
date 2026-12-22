@@ -1,4 +1,19 @@
 /* 服务模块沿用工作台的色板、间距、面板及键盘焦点。 */
+#service-restart{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--accent);font-size:13px;font-weight:600;background:var(--mint);border-radius:9px;padding:8px 12px}
+#service-restart .ico{width:16px;height:16px;stroke-width:2}
+#service-restart:enabled:hover{background:#d2efe7}
+#service-restart:disabled{opacity:.78;cursor:progress}
+@media(prefers-reduced-motion:no-preference){
+  #service-restart[aria-busy=true] svg{animation:restart-spin 1s linear infinite}
+  @keyframes restart-spin{to{transform:rotate(360deg)}}
+}
+@media(max-width:1200px){.topbar .user .mode{display:none}}
+@media(max-width:940px){#service-restart{padding:7px 8px}.topbar .user{gap:4px}}
+@media(max-width:860px) and (min-width:761px), (max-width:365px){
+  #service-restart .ico{display:none}
+  #service-restart{font-size:12px;padding:7px 6px}
+}
+@media(max-width:820px) and (min-width:761px){.topbar .user .person .ico{display:none}}
 .co-page,.co-report{overflow-wrap:anywhere}
 .co-tools,.co-tools label,.co-history{display:flex;align-items:center;gap:10px}
 .co-tools{flex-wrap:wrap}

@@ -55,7 +55,12 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         page.goto((ROOT / "index.html").as_uri())
         expect(page.locator(".hero")).to_be_visible()
         expect(page.locator(".nav")).not_to_contain_text("设计协调")
+        expect(page.locator("#service-restart")).to_have_count(0)
         page.goto(site)
+        # 普通 Uvicorn 没有负责接替的父进程，点击时只显示启用说明。
+        page.locator("#service-restart").click()
+        expect(page.locator("#detail")).to_contain_text("uv run python -m app.server")
+        page.keyboard.press("Escape")
         page.get_by_role("button", name="设计协调", exact=True).click()
         expect(page.locator(".co-metrics b")).to_have_text(["5", "5", "2", "3"])
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

@@ -334,6 +334,10 @@
 
   let detailRequest = 0;
   entry.onclick = enter;
+  // 重启后沿用当前统计日重新查询，保留首页临时任务和当前导航。
+  window.addEventListener('workbench:restarted', () => {
+    if (page === 'coordination') refresh();
+  });
   document.addEventListener('click', () => {
     if (page !== 'coordination' && location.hash === '#coordination') {
       mode.textContent = originalMode;
