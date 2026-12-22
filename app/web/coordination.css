@@ -1,0 +1,63 @@
+/* 服务模块沿用工作台的色板、间距、面板及键盘焦点。 */
+.co-page,.co-report{overflow-wrap:anywhere}
+.co-tools,.co-tools label,.co-history{display:flex;align-items:center;gap:10px}
+.co-tools{flex-wrap:wrap}
+.co-tools label{color:var(--text)}
+.co-tools input{border:1px solid #cddedd;background:white;padding:8px 10px;border-radius:9px;min-width:0}
+.co-metrics,.co-layout{display:grid;gap:18px}
+.co-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:20px}
+.co-layout{grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr);align-items:start}
+.co-page .panel{padding:21px 23px}
+.co-metrics span{color:var(--text);font-weight:600}
+.co-metrics b{display:block;color:var(--accent);font-size:32px;line-height:1.25;margin:8px 0 3px}
+.co-metrics .co-risk{color:#b45220}
+.co-page small,.co-report small{font-size:12px;color:#576f78;display:block;font-weight:400}
+.co-page [aria-busy=true]{opacity:.55;pointer-events:none}
+.co-group,.co-history{border-top:1px solid var(--line)}
+.co-group summary{padding:14px 0;cursor:pointer;font-weight:650;color:#17443e}
+.co-group summary span{float:right;font-size:13px;color:var(--muted);font-weight:400}
+.co-group summary::marker{color:var(--accent)}
+.co-line{padding:12px 14px;background:#f6f9f9;border-radius:10px;margin-bottom:10px}
+.co-line strong{font-variant-numeric:tabular-nums;color:#1c5952}
+.co-line small,.co-history small{margin-top:5px}
+.co-line em,.co-tag{font-style:normal;display:inline-block;font-size:12px;padding:3px 9px;border-radius:13px;white-space:nowrap}
+.co-line em{margin-top:6px;background:#ffeade;color:#963a14}
+.co-history{justify-content:space-between;text-align:left;width:100%;padding:15px 0}
+.co-history:hover strong{color:var(--accent)}
+.co-history:last-child{padding-bottom:0}
+.co-tag.pending{color:#8c4e10;background:#fff2db}
+.co-tag.approved{color:#006c5f;background:var(--mint)}
+.co-tag.rejected{color:#9a3a2c;background:#ffebe6}
+.co-report .co-text{white-space:pre-line}
+.co-report .note,.co-report details p{margin-bottom:12px}
+.co-report .co-group{margin-top:12px}
+.co-report form{margin-top:18px}
+.co-report .error,#co-upload .error{color:#a63422}
+#co-upload .promptlink{display:inline-block}
+@media(max-width:1060px){
+  .nav{gap:17px}.topbar{gap:21px}.user .mode{display:none}
+  .co-metrics,.co-layout{gap:12px}
+  .co-page .panel{padding:17px}
+}
+@media(max-width:860px){
+  .co-layout{grid-template-columns:minmax(0,1fr)}
+  .co-layout aside:has(.co-history){grid-row:1;max-height:295px;overflow:auto}
+  .co-tools{margin-top:8px}
+  .nav{gap:12px}.topbar{gap:15px}.nav button{font-size:14px}
+}
+@media(max-width:760px){
+  .topbar{height:auto;flex-wrap:wrap;gap:0;padding-top:12px}
+  .nav{width:100%;height:49px;order:3;justify-content:space-between;gap:0;overflow:auto}
+  .nav button{font-size:13px;padding:0 3px}
+  .co-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .co-metrics b{font-size:27px}
+  .co-tools{width:100%;gap:8px}
+  .co-tools label{font-size:13px;gap:5px}
+  .co-tools input{max-width:132px;padding:8px 4px}
+  .co-tools .btn{padding:0 10px}
+  .co-metrics .panel{padding:14px}
+}
+@media(max-width:365px){
+  .nav button{font-size:12px}
+  .co-tools label{width:100%}
+}

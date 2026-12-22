@@ -2,7 +2,73 @@
 
 面向建筑设计、施工管理和设施运维团队。项目计划让不同专业的智能体围绕同一项工程问题核对资料、分析影响，并将有分歧或缺少依据的事项交给专业人员复核。
 
-## 规划功能
+## 设计协调工作台
+
+工作台已支持协调台账导入、专业与区域分组、周报起草、人工复核和审计回查。FastAPI 提供同源页面和接口，SQLite 持久化问题、信息请求（RFI）、报告快照及复核记录。其余协作任务和智能体卡片仍为独立演示。
+
+在仓库根目录使用 Python 3.10 及以上版本和 uv 启动服务。
+
+```powershell
+uv sync --locked
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+打开 [设计协调](http://127.0.0.1:8000/#coordination) 或从 [工作台](http://127.0.0.1:8000/) 顶部进入。直接打开 `index.html` 仍为离线演示，不会连接数据库。
+
+1. 首次启动自动建立 `data/demo.sqlite3`，内含 6 项虚构问题和 3 项信息请求。选择统计日，展开各组核对明细，切换到「信息请求」查看待答复记录。
+2. 在「导入台账」下载 JSON 样例或选取 Excel 文件。只追加新编号，同一类记录编号重复时整批回滚。单次最多 1,000 条，工作台文件上限为 2 MiB。
+3. 选择「生成周报」，查看专业摘要、风险、来源和操作记录。生成时保存完整快照，后续导入不会修改旧报告。
+4. 由负责人填写姓名并选择通过或退回。退回必须注明原因，复核结果只能写入一次。需要调整时另行生成报告。复核不会关闭问题、分配责任或向外发送报告。
+
+### 项目数据与统计口径
+
+每个数据库对应一个项目。在启动前设置 `$env:COORDINATION_DB = "data/project.sqlite3"` 可使用独立业务库，新库初始为空。移除此环境变量可回到默认演示库。备份时请先停止服务，再复制数据库文件。请勿将业务文件、数据库或凭据加入版本控制。
+
+- 统计当前台账中提出日期不晚于统计日、状态不是 `Closed` 的问题。到期当天不算逾期。最近 7 天含统计日，早于此窗口的未关闭问题仍计入存量。仅统计 `Open` 的信息请求。
+- 缺少关联资料的项目会标记风险，周报置信度降为中。选择过去的日期不会还原当时的状态，过去生成的报告可从「周报记录」回查。
+- 复核姓名由操作人填写，当前未接入账号认证与权限管理，适合单机可信环境。其他工作台演示数据与业务库相互独立。
+
+### 台账格式
+
+JSON 顶层为对象，支持 `issues` 和 `rfis` 两个数组。Excel 使用同名工作表，第一行写字段名。可只提供其中一类。日期用 `YYYY-MM-DD` 或 Excel 原生日期，编号使用文本。请先将公式转换为值。
+
+| 类别 | 必填字段 | 可选字段 |
+| --- | --- | --- |
+| 公共 | `discipline` 专业、`zone` 区域、`raised_date` 提出日、`due_date` 截止日、`status` 状态 | 无 |
+| 问题 | `issue_id` 编号、`description` 描述 | `linked_document` 关联资料 |
+| 信息请求 | `rfi_id` 编号、`question` 问题内容 | 无 |
+
+问题状态支持 `Open`、`In Progress`、`In Review`、`Pending`、`Resolved`、`Closed`。信息请求状态支持 `Open`、`Answered`、`Closed`、`Pending`、`In Review`。
+
+### 服务接口
+
+在 [接口文档](http://127.0.0.1:8000/docs) 查看数据结构和调试请求。以下路径均以 `/api/v1` 开头。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/health` | 检查存储和演示模式 |
+| GET | `/issues`、`/rfis` | 查看完整台账 |
+| POST | `/coordination/import`、`/coordination/import/excel` | 导入 JSON 或直接提交 xlsx 文件二进制内容 |
+| GET | `/coordination/statistics` | 查询分组及风险，可带 `as_of` 日期 |
+| POST | `/coordination/reports` | 提交 `{}` 使用当天日期，或提交 `{"as_of":"2026-12-22"}` 指定统计日 |
+| GET | `/coordination/reports`、`/coordination/reports/{id}` | 查看列表、快照和审计轨迹 |
+| POST | `/coordination/reports/{id}/review` | 提交 `reviewer`、`decision`（`approved` 或 `rejected`）和 `comment` |
+
+### 模型与测试
+
+默认由本地模板起草，性能跟踪关闭。仅当设置 `COORDINATION_MODEL_URL`（兼容 Chat Completions 的完整请求地址）和 `COORDINATION_MODEL_KEY` 时，才调用 `gpt-6-luna` 润色导语。仅发送汇总数字，不发送台账正文、复核人或任务描述。模型超时、响应格式异常或数字不符时使用本地模板，并在报告中标注。图文模型预留 `gpt-6.1-terra`，当前流程不调用。
+
+```powershell
+uv run ruff check app tests
+uv run ruff format --check app tests
+uv run python -m pytest -q tests/test_api.py
+
+# 浏览器验证使用本机 Chrome 和临时数据库，覆盖桌面与手机宽度。
+$env:RUN_BROWSER = "1"
+uv run --group browser python -m pytest -q
+```
+
+## 后续规划
 
 - **工程资料检索**：从图纸、现场照片、技术文件和 BIM 模型中查找相关信息，保留文件版本、页码或构件编号。
 - **设计与模型审查**：核对场地约束和设计方案，识别模型属性缺失、图纸与技术规格不一致等问题。
@@ -16,7 +82,3 @@
 设计团队提议更换幕墙材料时，造价、碳排和采购智能体分别核算成本变化、比较材料隐含碳、核对供应商交期。系统汇总各方结论，列明数据来源、计算假设和待确认事项，由项目负责人决定是否接受变更。
 
 工程数值由可复核的计算程序得出，语言模型负责整理和说明结果。关键决策保留人工复核环节，并记录分析依据和审核过程。
-
-## 当前状态
-
-项目处于初始化阶段，以上功能为开发规划，尚未实现。
