@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from app.knowledge.schemas import Citation
 from app.schemas import Ledger
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,20 @@ class Settings:
     model_key: str = field(default="", repr=False)
     text_model: str = "gpt-6-luna"
     vision_model: str = "gpt-6.1-terra"
+    knowledge_ai: bool = False
+    embedding_url: str = ""
+    embedding_model: str = ""
+    embedding_key: str = field(default="", repr=False)
+
+    @property
+    def model_available(self) -> bool:
+        """知识问答与扫描页识别需要独立授权，不继承周报的默认行为。"""
+        return self.knowledge_ai and bool(self.model_url and self.model_key)
+
+    @property
+    def embeddings_available(self) -> bool:
+        """只有显式指定服务和模型才向量化原文。"""
+        return bool(self.embedding_url and self.embedding_key and self.embedding_model)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -30,6 +45,10 @@ class Settings:
             demo=not path,
             model_url=os.getenv("COORDINATION_MODEL_URL", ""),
             model_key=os.getenv("COORDINATION_MODEL_KEY", ""),
+            knowledge_ai=os.getenv("KNOWLEDGE_AI") == "1",
+            embedding_url=os.getenv("KNOWLEDGE_EMBEDDING_URL", ""),
+            embedding_model=os.getenv("KNOWLEDGE_EMBEDDING_MODEL", ""),
+            embedding_key=os.getenv("KNOWLEDGE_EMBEDDING_KEY", ""),
         )
 
 
@@ -39,3 +58,5 @@ class AgentContext:
 
     as_of: date
     ledger: Ledger
+    citations: tuple[Citation, ...] = ()
+    outdated: frozenset[str] = frozenset()

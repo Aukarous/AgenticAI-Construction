@@ -40,6 +40,9 @@ def summarize(context: AgentContext) -> Statistics:
     截止日当天仍可办理，只有严格早于统计日才记为逾期。
     """
     groups: dict[tuple[str, str], Group] = {}
+    referenced = {c.issue_id for c in context.citations}
+    active: set[str] = set()
+    unverified: list[str] = []
     new_count = 0
     for issue in context.ledger.issues:
         if issue.status == "Closed" or issue.raised_date > context.as_of:
@@ -49,10 +52,14 @@ def summarize(context: AgentContext) -> Statistics:
             groups[key] = Group(discipline=issue.discipline, zone=issue.zone)
         group = groups[key]
         group.open_issues.append(issue)
+        active.add(issue.issue_id)
         if issue.due_date < context.as_of:
             group.overdue_issues.append(issue.issue_id)
-        if not issue.linked_document:
-            group.unlinked_issues.append(issue.issue_id)
+        if issue.issue_id not in referenced:
+            if issue.linked_document:
+                unverified.append(issue.issue_id)
+            else:
+                group.unlinked_issues.append(issue.issue_id)
         if (context.as_of - issue.raised_date).days < 7:
             new_count += 1
     rfis = [
@@ -69,6 +76,9 @@ def summarize(context: AgentContext) -> Statistics:
         open_rfis=len(rfis),
         groups=[groups[key] for key in sorted(groups)],
         rfis=rfis,
+        citations=[c for c in context.citations if c.issue_id in active],
+        unverified=unverified,
+        outdated=sorted(active.intersection(context.outdated)),
     )
 
 
@@ -108,11 +118,27 @@ class CoordinationAgent(BaseAgent):
             paragraphs.append(line + "。")
             sources.extend(f"issue:{issue.issue_id}" for issue in group.open_issues)
         sources.extend(f"rfi:{item.rfi_id}" for item in stats.rfis)
+        for ref in stats.citations:
+            location = f"第 {ref.page} 页" if ref.page else f"空间 {ref.ifc_id}"
+            sources.append(f"document:{ref.version_id}#{ref.chunk_id}")
+            paragraphs.append(
+                f"{ref.issue_id} 的依据为《{ref.filename}》{ref.revision}，{location}。"
+            )
         risks: list[str] = []
         if stats.overdue_issues:
             risks.append(f"{stats.overdue_issues} 项问题已逾期，需核对跟进情况。")
+        evidence_risks: list[str] = []
         if stats.unlinked_issues:
-            risks.append(f"{stats.unlinked_issues} 项问题缺少关联资料，影响依据核验。")
+            evidence_risks.append(f"{stats.unlinked_issues} 项问题缺少关联资料")
+        if stats.unverified:
+            evidence_risks.append(f"{len(stats.unverified)} 项仅登记了资料名称，尚未核验")
+        if stats.outdated:
+            evidence_risks.append(
+                "存在原件异常、非当前、未通过核验或晚于统计日的关联，请复核 "
+                + "、".join(stats.outdated)
+            )
+        if evidence_risks:
+            risks.append("，".join(evidence_risks) + "。")
         return Finding(
             agent=self.name,
             statistics=stats,
@@ -123,7 +149,7 @@ class CoordinationAgent(BaseAgent):
                 "采用当前台账状态，仅统计当日及之前已提出的事项，不还原历史状态。",
             ],
             risks=risks,
-            confidence="Medium" if stats.unlinked_issues else "High",
+            confidence="Medium" if evidence_risks else "High",
             recommended_action="请设计负责人核对依据并复核周报，通过后由人工决定是否分发。",
             wording=wording,
         )

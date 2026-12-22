@@ -1,0 +1,59 @@
+/* 在工作台的原有栅格、色板和弹窗基础上扩展资料管理视图。 */
+.kb-page,.kb-detail,.kb-form,.kb-result{overflow-wrap:anywhere}
+.kb-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:19px}
+.kb-metrics .panel{padding:18px 22px;color:var(--text)}
+.kb-metrics b{display:block;font-size:29px;margin-top:5px;line-height:1.3;color:var(--accent)}
+.kb-metrics .panel:last-child b{color:#ad521c}
+.kb-panel{padding:22px 25px}
+.kb-line,.kb-name,.kb-bar,.kb-version{display:flex;align-items:center;gap:12px}
+.kb-line{flex-wrap:wrap}
+.kb-bar .tabs{margin:0 auto 0 0}
+.kb-link,.kb-title{color:var(--accent);font-weight:600;text-decoration:none;text-align:left;overflow-wrap:anywhere}
+.kb-title{color:var(--ink);font-size:15px}
+.kb-link:hover,.kb-title:hover,.kb-version:hover{color:#005449;text-decoration:underline}
+.kb-line .kb-link{font-size:13px}
+.kb-hint,.kb-page small,.kb-version small,.kb-detail small,.kb-result small{display:block;font-size:12px;color:#5b7077;margin:5px 0}
+.kb-controls{margin:16px 0}
+.kb-controls input:not([type=checkbox]),.kb-controls select,.kb-form input:not([type=checkbox]),.kb-form select{border:1px solid #ccdcdf;color:var(--ink);background:white;padding:10px 12px;border-radius:10px;min-width:0;max-width:100%}
+.kb-controls input[type=search]{flex:1 1 220px}
+.kb-controls input[type=number]{width:72px}
+.kb-file{display:grid;align-items:center;gap:14px;grid-template-columns:minmax(0,1fr) minmax(130px,20%) 80px 120px;padding:16px 0;border-bottom:1px solid var(--line)}
+.kb-file:last-child{border-bottom:0}
+.kb-format{font-size:12px;font-weight:700;border-radius:11px;background:var(--mint);color:var(--accent);padding:12px 6px;min-width:44px;text-align:center;flex:none}
+.kb-state{display:inline-flex;justify-self:start;background:#edf2f5;color:#475c65;font-size:12px;font-weight:600;padding:4px 10px;border-radius:22px}
+.kb-state.live{color:#08695f;background:var(--mint)}
+.kb-state.warn{color:#9c470c;background:#fff0db}
+.kb-empty{display:grid;justify-items:center;gap:12px;text-align:center;padding:54px 10px}
+.kb-empty .ico{width:48px;height:48px;color:#328f87}
+.kb-empty p{color:var(--text);margin-bottom:12px}
+.kb-form label{display:block;font-weight:600;font-size:13px}
+.kb-form input:not([type=checkbox]),.kb-form select{display:block;width:100%;margin-top:6px;font-weight:400}
+.kb-form input[readonly]{background:var(--bg)}
+.kb-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:17px 0}
+.kb-version{justify-content:space-between;width:100%;border-bottom:1px solid var(--line);text-align:left;padding:16px 0}
+.kb-version .kb-state{flex:none}
+.kb-result{border-top:1px solid var(--line);padding:18px 0 12px}
+.kb-answer{background:var(--mint);color:#115a52;padding:17px 19px;border-radius:12px;margin-bottom:17px}
+.kb-answer p,.kb-result p{line-height:1.8;white-space:pre-wrap;margin:10px 0;color:var(--text);max-height:310px;overflow:auto}
+.kb-result .kb-line small{margin-right:auto}
+.kb-actions{margin:14px 0}
+.kb-form .error{color:#ad3629}
+.co-line .kb-link{font-size:12px;margin-top:6px;margin-left:8px}
+.co-cite{display:block;font-size:13px;margin:7px 0}
+.co-cite a{color:var(--accent)}
+@media(max-width:800px){
+  .kb-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .kb-metrics .panel,.kb-panel{padding:15px}
+  .kb-file{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .kb-file .kb-state{grid-column:2;grid-row:1}
+  .kb-file .kb-line{justify-content:end}
+  .kb-file small,.kb-state{font-size:11px}
+  .kb-line{gap:9px}
+  .kb-controls input[type=search]{flex-basis:100%}
+  .kb-controls select{flex:1 1 110px}
+  .kb-pair{gap:10px}
+  .kb-form input:not([type=checkbox]),.kb-form select{font-size:16px;padding:9px}
+  .kb-name{gap:8px}
+  .kb-name>div{min-width:0}
+  .kb-empty{padding:26px 2px}
+}

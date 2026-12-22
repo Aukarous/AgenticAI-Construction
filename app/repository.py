@@ -5,8 +5,10 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 
-from app.core import Settings
+from app.core import AgentContext, Settings
 from app.demo import sample_ledger
+from app.knowledge.citations import confirmed
+from app.knowledge.repository import SCHEMA as LIBRARY_SCHEMA
 from app.schemas import (
     AuditEvent,
     Finding,
@@ -88,7 +90,7 @@ class Repository:
             fresh = not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='issues'"
             ).fetchone()
-            for statement in SCHEMA:
+            for statement in (*SCHEMA, *LIBRARY_SCHEMA):
                 db.execute(statement)
             if self.settings.demo and fresh:
                 _insert_batch(db, sample_ledger(date.today()))
@@ -102,16 +104,27 @@ class Repository:
     def ledger(self) -> Ledger:
         """按编号读取台账，保证同样的输入产生顺序一致的报告。"""
         with self.transaction() as db:
-            return Ledger(
-                issues=[
-                    Issue.model_validate_json(row[0])
-                    for row in db.execute("SELECT payload FROM issues ORDER BY id")
-                ],
-                rfis=[
-                    Rfi.model_validate_json(row[0])
-                    for row in db.execute("SELECT payload FROM rfis ORDER BY id")
-                ],
-            )
+            return self._ledger(db)
+
+    def context(self, as_of: date) -> AgentContext:
+        """在同一读事务中冻结台账与当日可用的确认依据。"""
+        with self.transaction() as db:
+            citations, outdated = confirmed(db, as_of, self.settings.database)
+            return AgentContext(as_of, self._ledger(db), tuple(citations), frozenset(outdated))
+
+    @staticmethod
+    def _ledger(db: sqlite3.Connection) -> Ledger:
+        """读取事务中的完整台账。"""
+        return Ledger(
+            issues=[
+                Issue.model_validate_json(row[0])
+                for row in db.execute("SELECT payload FROM issues ORDER BY id")
+            ],
+            rfis=[
+                Rfi.model_validate_json(row[0])
+                for row in db.execute("SELECT payload FROM rfis ORDER BY id")
+            ],
+        )
 
     def save(self, result: Finding, task: str) -> Report:
         """周报和创建事件同事务保存，模型调用在事务以外完成。"""
@@ -135,6 +148,13 @@ class Repository:
                 ),
             ).lastrowid
             assert report_id is not None
+            db.executemany(
+                "INSERT INTO report_citations VALUES (?,?,?,?)",
+                [
+                    (report_id, item.issue_id, item.chunk_id, item.model_dump_json())
+                    for item in result.statistics.citations
+                ],
+            )
             db.execute(
                 "INSERT INTO audit(report_id, event) VALUES (?, ?)",
                 (report_id, event.model_dump_json()),

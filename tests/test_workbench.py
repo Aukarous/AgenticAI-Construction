@@ -110,3 +110,84 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         expect(page.locator(".hero")).to_be_visible()
         assert not errors
         browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_knowledge_workbench(site: str, width: int, tmp_path: Path) -> None:
+    """在本机浏览器验证上传、核验、检索、证据关联、周报和旧版本导航。"""
+    import pymupdf
+    from playwright.sync_api import expect, sync_playwright
+
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((50, 80), "地下车库净高要求为 2.20 米", fontname="china-s")
+        data = pdf.tobytes()
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 900}, locale="zh-CN")
+        page.set_default_timeout(12000)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(site)
+        page.locator('.nav [data-page="docs"]').click()
+        page.locator('.page-top [data-k="new"]').click()
+        form = page.locator("#kb-upload")
+        form.locator("input[type=file]").set_input_files(
+            {"name": "车库设计说明.pdf", "mimeType": "application/pdf", "buffer": data}
+        )
+        for key, value in {
+            "code": "A-100",
+            "revision": "V1",
+            "discipline": "建筑",
+            "stage": "施工图",
+            "owner": "吴工",
+            "source": "项目资料室",
+        }.items():
+            form.locator(f'[name="{key}"]').fill(value)
+        form.locator("button[type=submit]").click()
+        expect(page.locator(".kb-detail")).to_contain_text("待检查", timeout=20000)
+        page.locator('[data-k="edit"]').click()
+        form.locator("select[name=status]").select_option("Approved")
+        form.locator("button[type=submit]").click()
+        expect(page.locator(".kb-detail")).to_contain_text("已纳入检索")
+        page.keyboard.press("Escape")
+        expect(page.locator(".kb-file")).to_contain_text("在用")
+        page.screenshot(path=tmp_path / "library.png")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator('.nav [data-page="home"]').click()
+        page.locator('[data-agent="0"]').first.click()
+        search = page.locator("#kb-search")
+        search.locator("input[name=query]").fill("车库净高")
+        search.locator('button[value="ask"]').click()
+        expect(page.locator("#kb-hits .kb-answer")).to_contain_text("2.20")
+        expect(page.locator("#kb-hits .kb-result")).to_contain_text("第 1 页")
+        page.screenshot(path=tmp_path / "search.png")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator('#kb-hits [data-k="link"]').click()
+        page.locator("#kb-associate select").select_option("SJ-002")
+        page.locator("#kb-associate button").click()
+        expect(page.locator("#detail")).not_to_be_visible()
+        page.get_by_role("button", name="设计协调", exact=True).click()
+        expect(page.locator("#co-items .co-cite")).to_contain_text("车库设计说明.pdf")
+        page.locator("#co-generate").click()
+        expect(page.locator(".co-report")).to_contain_text("车库设计说明.pdf")
+        page.locator(".co-report summary").first.click()
+        expect(page.locator(".co-report .co-cite")).to_contain_text("2.20")
+        page.keyboard.press("Escape")
+        page.locator('[data-issue="SJ-002"]').click()
+        page.locator("[data-unlink]").click()
+        expect(page.locator("#kb-manage")).to_contain_text("尚未关联片段")
+        page.locator("#kb-manage input").fill("净高")
+        page.locator("#kb-manage form button").click()
+        page.locator("[data-attach]").first.click()
+        expect(page.locator("[data-unlink]")).to_be_visible()
+        # 搜索框获得焦点时，浏览器会先用 Esc 清空文本，使用明确的关闭按钮。
+        page.locator('#detail [data-action="close"]').click()
+        expect(page.locator("#detail")).not_to_be_visible()
+        page.locator('.user [data-action="search"]').click()
+        page.locator("#query").fill("净高")
+        expect(page.locator('#results [data-k="detail"]')).to_contain_text("车库设计说明.pdf")
+        page.locator('#results [data-k="detail"]').first.click()
+        page.locator('.kb-detail [data-k="versions"]').click()
+        expect(page.locator(".kb-version")).to_have_count(1)
+        assert not errors
+        browser.close()

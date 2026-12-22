@@ -6,7 +6,10 @@
  * @typedef {{discipline:string,zone:string,open_issues:Issue[],overdue_issues:string[],
  *     unlinked_issues:string[]}} Group
  * @typedef {{as_of:string,open_issues:number,overdue_issues:number,unlinked_issues:number,
- *     open_rfis:number,new_issues:number,groups:Group[],rfis:Rfi[]}} Stats
+ *     open_rfis:number,new_issues:number,groups:Group[],rfis:Rfi[],citations:Reference[],
+ *     unverified:string[],outdated:string[]}} Stats
+ * @typedef {{issue_id:string,filename:string,version_id:number,revision:string,page:?number,
+ *     ifc_id:?string,excerpt:string}} Reference
  * @typedef {{id:number,status:string,as_of:string,created_at:string}} Header
  * @typedef {{actor:string,occurred_at:string,action:string,task:string,tools_used:string[]}} EventLog
  * @typedef {{finding:string,sources:string[],risks:string[],assumptions:string[],
@@ -70,7 +73,7 @@
     const cards = [
       ['未关闭问题', stats.open_issues, '近 7 天新增 ' + stats.new_issues + ' 项'],
       ['已逾期', stats.overdue_issues, '截止日早于统计日'],
-      ['缺少关联资料', stats.unlinked_issues, '未填写文件或图号'],
+      ['缺少关联资料', stats.unlinked_issues, '另有 '+stats.unverified.length+' 项名称待核验'],
       ['待答复 RFI', stats.open_rfis, '未答复的信息请求']
     ];
     return `<div class="co-metrics">${cards.map(([name, value, note], i) => `
@@ -79,14 +82,29 @@
       <small>${note}</small></section>`).join('')}</div>`;
   }
 
-  /** 实时台账与周报内的历史证据共用展示逻辑。 @param {Group[]} groups @return {string} */
-  function issues(groups) {
-    return groups.map(group => `<details class="co-group" open>
+  /** @param {Stats} stats @param {Issue} item @param {boolean} frozen @return {string} */
+  function references(stats,item,frozen) {
+    const citations=stats.citations.filter(c=>c.issue_id===item.issue_id);
+    const label=stats.unverified.includes(item.issue_id)?' · 资料名称待核验':'';
+    const warning=stats.outdated.includes(item.issue_id)?'<em>关联版本待复核</em>':'';
+    const links=citations.map(c=>`<div class="co-cite">
+      <a href="/api/v1/document-versions/${c.version_id}/preview${c.page?'#page='+c.page:''}" target="_blank" rel="noopener">
+        ${safe(c.filename)} · ${safe(c.revision)} · ${c.page?'第 '+c.page+' 页':safe(c.ifc_id)}</a>
+      ${frozen?`<p>${safe(c.excerpt)}</p>`:''}</div>`).join('');
+    const button=frozen?'':`<button class="kb-link" data-k="manage" data-issue="${safe(item.issue_id)}"
+      data-query="${safe(item.description)}">${citations.length?'管理依据':'关联资料'}</button>`;
+    const name=item.linked_document || (citations.length?'已确认资料':'缺少关联资料');
+    return `<small>截止 ${safe(item.due_date)} · ${safe(name)}${label}</small>${links}${warning}${button}`;
+  }
+
+  /** @param {Stats} stats @param {boolean} [frozen] @return {string} */
+  function issues(stats,frozen=false) {
+    return stats.groups.map(group => `<details class="co-group" open>
       <summary>${safe(group.discipline)} · ${safe(group.zone)}
         <span>${group.open_issues.length} 项</span></summary>
       ${group.open_issues.map(item => `<div class="co-line">
         <div><strong>${safe(item.issue_id)}</strong>　${safe(item.description)}</div>
-        <small>截止 ${safe(item.due_date)} · ${safe(item.linked_document || '缺少关联资料')}</small>
+        ${references(stats,item,frozen)}
         ${group.overdue_issues.includes(item.issue_id) ? '<em>逾期</em>' : ''}
       </div>`).join('')}</details>`).join('') || '<p class="empty">当前没有未关闭问题</p>';
   }
@@ -136,7 +154,7 @@
             <button aria-pressed="true" data-ledger="issues">未关闭问题 ${stats.open_issues}</button>
             <button aria-pressed="false" data-ledger="rfis">信息请求 ${stats.open_rfis}</button>
           </div>
-          <div id="co-items">${issues(stats.groups)}</div>
+          <div id="co-items">${issues(stats)}</div>
         </section>
         <aside class="panel">
           <div class="section-head"><h2>周报记录</h2>
@@ -148,7 +166,7 @@
         button.onclick = () => {
           target.querySelectorAll('[data-ledger]').forEach(tab => tab.setAttribute('aria-pressed', String(tab === button)));
           target.querySelector('#co-items').innerHTML = button.dataset.ledger === 'issues'
-            ? issues(stats.groups) : rfis(stats.rfis);
+            ? issues(stats) : rfis(stats.rfis);
         };
       });
       target.querySelector('#co-import').onclick = importDialog;
@@ -179,7 +197,7 @@
       <details class="co-group"><summary>统计依据与来源（${result.sources.length}）</summary>
         <p>${result.assumptions.map(safe).join('<br>')}</p>
         <p>${result.sources.map(safe).join('、')}</p>
-        ${issues(stats.groups)}${rfis(stats.rfis)}
+        ${issues(stats,true)}${rfis(stats.rfis)}
       </details>
       <details class="co-group"><summary>操作记录</summary>
         ${report.audit.map(event => `<p>${localTime(event.occurred_at)} · ${safe(event.actor)} · ${labels[event.action]}<br>
@@ -334,6 +352,9 @@
 
   let detailRequest = 0;
   entry.onclick = enter;
+  window.addEventListener('knowledge:linked', () => {
+    if (page === 'coordination') refresh();
+  });
   // 重启后沿用当前统计日重新查询，保留首页临时任务和当前导航。
   window.addEventListener('workbench:restarted', () => {
     if (page === 'coordination') refresh();

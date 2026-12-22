@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
+from app.knowledge.schemas import Citation
+
 Name = Annotated[str, StringConstraints(min_length=1, max_length=80)]
 Text = Annotated[str, StringConstraints(min_length=1, max_length=1000)]
 Decision = Literal["approved", "rejected"]
@@ -89,6 +91,10 @@ class Statistics(Record):
     open_rfis: int
     groups: list[Group]
     rfis: list[Rfi]
+    # 旧报告只包含台账文字，对新增字段使用空默认值以兼容原始快照。
+    citations: list[Citation] = Field(default_factory=list)
+    unverified: list[str] = Field(default_factory=list)
+    outdated: list[str] = Field(default_factory=list)
 
 
 class ReportRequest(Record):

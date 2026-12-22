@@ -4,7 +4,6 @@ from datetime import date
 from functools import partial
 
 from app.agent import CoordinationAgent, summarize
-from app.core import AgentContext
 from app.llm import draft_summary
 from app.repository import Repository
 from app.schemas import Report, ReportRequest, Statistics
@@ -20,9 +19,9 @@ class CoordinationService:
 
     def statistics(self, as_of: date) -> Statistics:
         """只计算指标，不调用模型或生成历史记录。"""
-        return summarize(AgentContext(as_of, self.repository.ledger()))
+        return summarize(self.repository.context(as_of))
 
     def generate(self, request: ReportRequest) -> Report:
         """冻结生成时的证据，初始状态一律为待复核。"""
-        context = AgentContext(request.as_of, self.repository.ledger())
+        context = self.repository.context(request.as_of)
         return self.repository.save(self.agent.run(context, request.request), request.request)

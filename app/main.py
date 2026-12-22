@@ -12,6 +12,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.agent import RoleViolation
 from app.core import ROOT, Settings
+from app.knowledge.api import knowledge_router
+from app.knowledge.schemas import LibraryError
 from app.repository import ConflictError, MissingReport, Repository
 from app.schemas import (
     ImportBatch,
@@ -47,6 +49,11 @@ def create_app(
     router = APIRouter(prefix="/api/v1")
     api.mount("/workbench", StaticFiles(directory=ROOT / "app" / "web"), name="workbench")
 
+    @api.exception_handler(LibraryError)
+    async def library_error(_: Request, error: LibraryError) -> JSONResponse:
+        """仅反馈经过分类的资料操作错误。"""
+        return JSONResponse(status_code=error.status, content={"detail": str(error)})
+
     @api.exception_handler(MissingReport)
     @api.exception_handler(ConflictError)
     @api.exception_handler(WorkbookError)
@@ -71,6 +78,8 @@ def create_app(
             '<link rel="stylesheet" href="/workbench/coordination.css">'
             '<script defer src="/workbench/coordination.js"></script>'
             '<script defer src="/workbench/restart.js"></script>'
+            '<link rel="stylesheet" href="/workbench/knowledge.css">'
+            '<script defer src="/workbench/knowledge.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
@@ -175,6 +184,7 @@ def create_app(
         """登记人工复核结果，不自动分发或改变问题状态。"""
         return repository.review(report_id, decision)
 
+    router.include_router(knowledge_router(repository))
     api.include_router(router)
     return api
 
