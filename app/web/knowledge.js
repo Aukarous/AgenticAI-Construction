@@ -141,7 +141,10 @@
             <select name="mode" aria-label="检索方法">${options(stats.embeddings_available ? {...methods,semantic:'语义混合（发送查询）'}:methods)}</select>
             <label>返回 <input name="top_k" type="number" value="5" min="1" max="30"> 条</label>
             ${stats.model_available?'<label><input type="checkbox" name="use_model"> 将问题与摘录发送给模型整理</label>':''}</div></form>
-            <div id="kb-hits" aria-live="polite" class="kb-hint">仅检索当前在用且通过资料检查的版本。默认在本机处理，回答附带原文位置。</div>`}
+            <p class="kb-hint">仅检索当前在用且通过资料检查的版本。默认在本机处理，回答附带原文位置。
+              ${stats.model_available?'':'模型问答未启用，依据问答显示原文摘录。'}
+              ${stats.embeddings_available?'':'语义检索未配置，可用本地检索。'}</p>
+            <div id="kb-hits" aria-live="polite" class="kb-hint"></div>`}
         </section>`;
       const form = body.querySelector('#kb-filter');
       if (form) {
@@ -380,13 +383,75 @@
     } finally {button.disabled=false;}
   });
 
+  /** 卡片、搜索结果和点击跳转共用判断，避免把演示库中的真实功能标为未接入。
+   * @param {number} index 智能体序号。
+   * @return {boolean} 是否已接入服务。
+   */
+  function hasService(index) {
+    return agents[index]?.name==='资料检索';
+  }
+
+  /** 标记只说明数据来源，保留演示操作和键盘导航。
+   * @param {Element} target 入口或区域标题。
+   * @param {string} [label] 狭窄处只显示图标。
+   * @return {void}
+   */
+  function markDemo(target,label='演示') {
+    const mark=document.createElement('i');
+    mark.className='demo-mark';
+    mark.title='仅供演示，未接入后端';
+    mark.setAttribute('role','img');
+    mark.setAttribute('aria-label',mark.title);
+    mark.textContent=label?'🚫 '+label:'🚫';
+    // 让列表末尾的跳转箭头保持右对齐。
+    target.insertBefore(mark,target.querySelector(':scope > .ico:last-child'));
+  }
+
+  /** 只处理本次渲染的演示入口，避免给同名的周报复核、资料搜索打标。
+   * @param {Element} root 刚绘制的页面、对话框或搜索结果。
+   * @return {void}
+   */
+  function markEntries(root) {
+    root.querySelectorAll('[data-agent]').forEach(button=>{
+      if (!hasService(Number(button.dataset.agent))) markDemo(button);
+    });
+    root.querySelectorAll('[data-action="new"],[data-start],[data-action="project"],[data-review],'+
+      '[data-remove],.review-link,[data-doc]').forEach(button=>markDemo(button,''));
+    root.querySelectorAll('.lower h2,.page-top:has(+ .wide) h1').forEach(title=>markDemo(title));
+    const project=root.querySelector('.name-line');
+    if (project) markDemo(project,'示例项目');
+    const footer=root.querySelector('.foot');
+    if (footer) footer.textContent='标有 🚫 的功能仅供演示，未接入后端。协作任务和模拟复核在刷新后重置。';
+  }
+
   // 在服务版中复用原导航和弹窗。独立 HTML 不加载本脚本，仍能离线展示。
+  document.querySelectorAll('.nav [data-page="tasks"],#notify,.person').forEach(button=>{
+    const label=button.getAttribute('aria-label')||button.textContent.trim();
+    markDemo(button,'');
+    button.title=label+' · 仅供演示，未接入后端';
+    if (button.hasAttribute('aria-label')) button.setAttribute('aria-label',button.title);
+  });
+  markEntries(app);
+  const openDialog=window.show;
+  /** @param {string} title @param {string} html @param {boolean} [gallery] @return {void} */
+  window.show=(title,html,gallery=false)=>{
+    openDialog(title,html,gallery);
+    if (gallery || content.querySelector('#create,[data-start],[data-action="new"],[data-action="project"],[data-task],[data-agent]')) {
+      markDemo(document.getElementById('dtitle'),'仅演示，未接入后端');
+      markEntries(content);
+      // 演示账号沿用离线模板，服务版的资料和周报实际会写入数据库。
+      if (content.querySelector('[data-action="project"]')) {
+        content.querySelector('.note').textContent='🚫 表示仅供演示。项目资料和设计协调已接入本机服务，上传文件和周报会持久保存。';
+      }
+    }
+  };
   const renderDemo=window.render;
   const agentDemo=window.agentDetail;
   /** @return {void} */
   window.render=()=>{
     renderDemo();
     if (page!=='docs') {
+      markEntries(app);
       if (['#documents','#knowledge'].includes(location.hash)) {
         history.replaceState(null,'',location.pathname+location.search);
         mode.textContent='演示模式';
@@ -403,7 +468,7 @@
   };
   /** @param {number} index @return {void} */
   window.agentDetail=index=>{
-    if (agents[index]?.name!=='资料检索') return agentDemo(index);
+    if (!hasService(index)) return agentDemo(index);
     view='search';
     navigate('docs');
   };
@@ -416,6 +481,8 @@
     const panel=document.getElementById('results');
     panel.querySelectorAll('[data-doc]').forEach(el=>el.remove());
     panel.querySelectorAll('h3').forEach(el=>{if(el.textContent==='项目资料') el.remove();});
+    markEntries(panel);
+    panel.querySelectorAll('[data-task]').forEach(button=>markDemo(button));
     panel.querySelector('.empty')?.remove();
     const extra=document.createElement('section');
     panel.prepend(extra);

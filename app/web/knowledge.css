@@ -1,4 +1,22 @@
 /* 在工作台的原有栅格、色板和弹窗基础上扩展资料管理视图。 */
+/* 成组演示内容只标标题。导航、通知和操作按钮用紧凑图标，避免挤压移动端。 */
+.demo-mark{display:inline-flex;align-items:center;flex:none;vertical-align:middle;white-space:nowrap;
+  padding:3px 7px;border-radius:6px;background:#fff1eb;color:#973926;
+  font:600 11px/1.4 system-ui,sans-serif;letter-spacing:0}
+:is(h1,h2,.nav button)>.demo-mark{margin-left:6px}
+.tile>.demo-mark{position:absolute;right:12px;top:14px}
+.tile:has(>.demo-mark) .jump,.btn:has(>.demo-mark)>.ico{display:none}
+.docbutton>.demo-mark{margin-left:auto}
+.docbutton>.demo-mark+.ico:last-child{margin-left:0}
+:is(.nav,.user,.btn,.review-link,.docbutton[data-doc]) .demo-mark{padding:0;background:transparent;font-size:12px}
+.btn.primary>.demo-mark{background:white;border-radius:50%;line-height:1.1;order:-1}
+.user .person{position:relative}
+.user .demo-mark{position:absolute;left:0;bottom:0;font-size:10px;line-height:1.2;background:white;border-radius:50%}
+@media(max-width:420px){
+  .nav button>.demo-mark{margin-left:2px;font-size:10px}
+  .name-line{gap:6px}
+  .hero-actions{flex-wrap:wrap}
+}
 .kb-page,.kb-detail,.kb-form,.kb-result{overflow-wrap:anywhere}
 .kb-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:19px}
 .kb-metrics .panel{padding:18px 22px;color:var(--text)}
