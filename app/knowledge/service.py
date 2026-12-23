@@ -10,8 +10,6 @@ from app.knowledge import models
 from app.knowledge import repository as store
 from app.knowledge.citations import intact
 from app.knowledge.indexing import refresh_index
-from app.knowledge.parsers.ifc import parse_spaces
-from app.knowledge.parsers.pdf import parse_pdf
 from app.knowledge.retrieval import search
 from app.knowledge.schemas import (
     Fragment,
@@ -24,6 +22,8 @@ from app.knowledge.schemas import (
     Version,
 )
 from app.repository import Repository
+from app.tools.ifc import parse_spaces
+from app.tools.pdf import parse_pdf
 
 MAX_UPLOAD = 32 * 1024 * 1024
 

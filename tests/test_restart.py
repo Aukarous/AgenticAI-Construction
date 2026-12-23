@@ -85,6 +85,24 @@ def test_replacement_keeps_database(managed_site: str) -> None:
         previous = client.get(HEALTH).headers[INSTANCE]
         before = {child.pid for child in mp.active_children()}
         report = client.post(reports, json={}).json()
+        # 工作流必须在实际进程替换后从原检查点继续，不能重新执行专业节点。
+        change = client.post(
+            "/api/v1/changes",
+            json={
+                "title": "屋面材料调整",
+                "zone": "主楼",
+                "requested_by": "设计组",
+                "option_a": "铝板",
+                "option_b": "陶板",
+            },
+        ).json()
+        run = client.post(
+            f"/api/v1/changes/{change['id']}/runs", json={"agents": ["cost"]}
+        ).json()
+        path = f"/api/v1/runs/{run['id']}"
+        assert "event: settled" in client.get(path + "/events", timeout=40).text
+        paused = client.get(path).json()
+        assert paused["status"] == "pending"
         headers = {"Origin": managed_site, INSTANCE: previous}
         assert client.post(RESTART, headers=headers).status_code == 202
         deadline = time.monotonic() + 15
@@ -101,6 +119,14 @@ def test_replacement_keeps_database(managed_site: str) -> None:
         after = {child.pid for child in mp.active_children()}
         assert before - after and after - before
         assert client.get(f"{reports}/{report['id']}").json() == report
+        assert client.get(path).json() == paused
+        signed = client.post(
+            path + "/review",
+            json={"reviewer": "审查人", "decision": "rejected", "comment": "补充单价"},
+            timeout=40,
+        ).json()
+        assert signed["status"] == "rejected" and signed["findings"] == paused["findings"]
+        assert sum(e["action"] == "finding" for e in signed["audit"]) == 1
         assert client.post(RESTART, headers=headers).status_code == 409
 
 

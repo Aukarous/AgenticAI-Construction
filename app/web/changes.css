@@ -1,0 +1,68 @@
+/* 服务版协作页面使用原有工作台色板，所有折叠区和按钮可用键盘操作。 */
+.grid:not(.expanded){grid-template-columns:repeat(4,minmax(0,1fr))}
+.grid:not(.expanded) .tile{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:center;gap:3px 10px;padding:16px}
+.grid:not(.expanded) .art{grid-row:span 2;margin:0}
+.grid:not(.expanded) .tile strong{align-self:end}
+.grid:not(.expanded) .tile span{align-self:start;margin:0}
+.grid:not(.expanded) .demo-mark{top:7px;right:7px}
+.iconset small{font-size:11px;color:var(--muted);margin-left:3px}
+.wide .tabs{flex-wrap:wrap}
+.wide [data-reload]{margin-left:auto;color:var(--accent)}
+dialog:has(#dc-create,#dc-detail){width:min(780px,100% - 28px)}
+.dc-form,#dc-detail{font-size:14px;overflow-wrap:anywhere}
+.dc-row,.dc-supplier{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:12px 0}
+.dc-row h3{margin:0}
+.dc-form small,#dc-detail small,.dc-hit small{display:block;color:#526d73;font-size:12px;font-weight:400}
+.dc-form label{display:block;font-weight:550;font-size:13px;min-width:0}
+.dc-form .field{display:block;margin:6px 0 0;font-weight:400;font-size:14px}
+.dc-form input[type=checkbox]{accent-color:var(--accent)}
+.dc-grid,.dc-experts,.dc-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin:12px 0}
+.dc-wide{grid-column:1/-1}
+.dc-experts{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.dc-experts label,.dc-options>div{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.dc-experts label:has(:checked){background:#e9f7f3;color:#006455;border-color:#afdcd1}
+.dc-experts label,.dc-form .kb-link{cursor:pointer}
+.dc-form label.dc-check{align-self:center;font-weight:400}
+.dc-block{border-bottom:1px solid var(--line);padding:12px 0}
+.dc-block summary{font-weight:600;cursor:pointer;line-height:1.7}
+.dc-block[open] summary{color:var(--accent);margin-bottom:8px}
+.dc-form h3,#dc-detail h3{font-size:15px}
+.dc-supplier label{flex:1 1 95px}
+.dc-hit{display:block;padding:10px 0;text-align:left;border-top:1px solid var(--line);color:var(--accent);width:100%}
+#dc-matches{max-height:190px;overflow:auto}
+.dc-hit small{margin-top:5px}
+.dc-form .bottom{position:sticky;bottom:-1px;padding:12px 0;background:white;border-top:1px solid var(--line)}
+.dc-form .error{color:#ac331b}
+#dc-detail .dc-tone{display:inline-block;border-radius:6px;background:#eff6fa;padding:1px 6px}
+#dc-detail .Low{color:#943927;background:#fff0e9}
+#dc-detail .High{color:#076456;background:#e5f8f0}
+#dc-detail h2{font-size:20px}
+.dc-options>div{background:#f6f9fa}
+.dc-options small{margin-bottom:6px}
+#dc-progress{width:100%;height:10px;accent-color:var(--accent)}
+#dc-runs{border:1px solid var(--line);padding:8px;max-width:100%;border-radius:8px;color:inherit;background:white}
+.dc-group{margin:12px 0;line-height:1.8}
+.dc-group ul{margin:0;padding-left:21px}
+.dc-lines,#dc-detail pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.dc-assessment{padding:15px 18px;border-radius:12px;background:#f4f8f8;margin:16px 0}
+.dc-assessment h3:first-child{margin-top:0;color:#006455}
+#dc-review{margin-top:18px}
+.dc-form .kb-hint{font-size:13px}
+@media(min-width:1101px) and (max-width:1230px){
+  .grid:not(.expanded) .demo-mark{font-size:10px;padding:2px 4px}
+}
+@media(max-width:1100px){
+  .grid:not(.expanded) .tile{display:flex;align-items:flex-start}
+  .grid:not(.expanded) .tile strong,.grid:not(.expanded) .tile span{align-self:flex-start}
+}
+@media(max-width:760px){
+  .grid:not(.expanded){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid:not(.expanded) .tile{padding:13px}
+  .dc-experts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dc-grid{grid-template-columns:minmax(0,1fr)}
+  .dc-form .field{font-size:16px}
+  .dc-form .btn{padding:0 12px}
+  .dc-experts label{font-size:12px;padding:9px 5px}
+  .dc-form .bottom{gap:6px}
+  .dc-supplier label{flex:1 1 110px}
+}

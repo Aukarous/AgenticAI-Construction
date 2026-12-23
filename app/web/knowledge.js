@@ -47,6 +47,8 @@
     }
     return data;
   }
+  // 变更申请共用同源请求、文件上传和错误处理。
+  window.workbenchApi=api;
 
   /** @param {Record<string,string>} items @param {string} [chosen] @return {string} */
   function options(items, chosen='') {
@@ -388,7 +390,7 @@
    * @return {boolean} 是否已接入服务。
    */
   function hasService(index) {
-    return agents[index]?.name==='资料检索';
+    return agents[index]?.name==='资料检索'||Boolean(agents[index]?.service);
   }
 
   /** 标记只说明数据来源，保留演示操作和键盘导航。
@@ -415,17 +417,15 @@
     root.querySelectorAll('[data-agent]').forEach(button=>{
       if (!hasService(Number(button.dataset.agent))) markDemo(button);
     });
-    root.querySelectorAll('[data-action="new"],[data-start],[data-action="project"],[data-review],'+
-      '[data-remove],.review-link,[data-doc]').forEach(button=>markDemo(button,''));
-    root.querySelectorAll('.lower h2,.page-top:has(+ .wide) h1').forEach(title=>markDemo(title));
+    root.querySelectorAll('[data-action="project"],[data-doc]').forEach(button=>markDemo(button,''));
     const project=root.querySelector('.name-line');
     if (project) markDemo(project,'示例项目');
     const footer=root.querySelector('.foot');
-    if (footer) footer.textContent='标有 🚫 的功能仅供演示，未接入后端。协作任务和模拟复核在刷新后重置。';
+    if (footer) footer.textContent='标有 🚫 的内容仅供演示。协作申请和复核记录保存在当前项目库。';
   }
 
   // 在服务版中复用原导航和弹窗。独立 HTML 不加载本脚本，仍能离线展示。
-  document.querySelectorAll('.nav [data-page="tasks"],#notify,.person').forEach(button=>{
+  document.querySelectorAll('.person').forEach(button=>{
     const label=button.getAttribute('aria-label')||button.textContent.trim();
     markDemo(button,'');
     button.title=label+' · 仅供演示，未接入后端';
@@ -436,12 +436,13 @@
   /** @param {string} title @param {string} html @param {boolean} [gallery] @return {void} */
   window.show=(title,html,gallery=false)=>{
     openDialog(title,html,gallery);
-    if (gallery || content.querySelector('#create,[data-start],[data-action="new"],[data-action="project"],[data-task],[data-agent]')) {
+    if (gallery || content.querySelector('[data-start],[data-action="new"],[data-action="project"]')) {
       markDemo(document.getElementById('dtitle'),'仅演示，未接入后端');
       markEntries(content);
       // 演示账号沿用离线模板，服务版的资料和周报实际会写入数据库。
       if (content.querySelector('[data-action="project"]')) {
-        content.querySelector('.note').textContent='🚫 表示仅供演示。项目资料和设计协调已接入本机服务，上传文件和周报会持久保存。';
+        content.querySelector('h3+p').textContent='可提交设计变更申请、查阅分析结果和登记复核决定。演示账号不具备身份认证功能。';
+        content.querySelector('.note').textContent='🚫 表示仅供演示。项目资料、协作任务和设计协调均已接入本机服务。';
       }
     }
   };
@@ -468,6 +469,7 @@
   };
   /** @param {number} index @return {void} */
   window.agentDetail=index=>{
+    if (agents[index]?.service) return window.openSpecialist(index);
     if (!hasService(index)) return agentDemo(index);
     view='search';
     navigate('docs');
@@ -475,14 +477,13 @@
   document.querySelector('.nav [data-page="docs"]').addEventListener('click',()=>{view='files';});
   const localSearch=window.search;
   let timer=0;
-  /** 顶部搜索保留演示任务与智能体，工程资料改从服务获取。 @param {string} input @return {void} */
+  /** 顶部同时搜索已载入的协作任务、智能体与工程资料。 @param {string} input @return {void} */
   window.search=input=>{
     localSearch(input);
     const panel=document.getElementById('results');
     panel.querySelectorAll('[data-doc]').forEach(el=>el.remove());
     panel.querySelectorAll('h3').forEach(el=>{if(el.textContent==='项目资料') el.remove();});
     markEntries(panel);
-    panel.querySelectorAll('[data-task]').forEach(button=>markDemo(button));
     panel.querySelector('.empty')?.remove();
     const extra=document.createElement('section');
     panel.prepend(extra);

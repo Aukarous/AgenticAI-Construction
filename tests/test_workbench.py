@@ -58,30 +58,29 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         expect(page.locator("#service-restart")).to_have_count(0)
         page.goto(site)
         # 即使连接的是演示库，实际调用接口的入口仍然可用。
-        expect(page.locator(".tile .demo-mark")).to_have_count(5)
+        expect(page.locator(".tile")).to_have_count(8)
+        expect(page.locator(".tile .demo-mark")).to_have_count(1)
+        expect(page.locator(".tile:has(.demo-mark)")).to_contain_text("进度与质量")
         expect(page.locator('.tile[data-agent="0"] .demo-mark')).to_have_count(0)
-        expect(page.locator(".nav .demo-mark")).to_have_count(1)
-        expect(page.locator('.nav [data-page="tasks"] .demo-mark')).to_be_visible()
-        expect(page.locator('.hero [data-action="new"] .demo-mark')).to_be_visible()
+        expect(page.locator(".nav .demo-mark,#notify .demo-mark")).to_have_count(0)
+        expect(page.locator('.hero [data-action="new"] .demo-mark')).to_have_count(0)
+        expect(page.locator(".name-line .demo-mark")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(path=tmp_path / "markers.png", full_page=True)
-        page.locator('.tile[data-agent="1"]').click()
+        page.locator(".tile:has(.demo-mark)").click()
         expect(page.locator("#dtitle .demo-mark")).to_contain_text("未接入后端")
-        page.locator("#detail [data-start]").click()
-        expect(page.locator("#dtitle .demo-mark")).to_have_count(1)
+        expect(page.locator("#detail [data-start]")).to_have_count(0)
         page.keyboard.press("Escape")
         page.locator('.user [data-action="search"]').click()
-        expect(page.locator("#results [data-agent] .demo-mark")).to_have_count(5)
-        expect(page.locator("#results [data-task] .demo-mark").first).to_be_visible()
+        expect(page.locator("#results [data-agent] .demo-mark")).to_have_count(1)
+        expect(page.locator("#results [data-task]")).to_have_count(0)
         page.locator("#query").fill("资料检索")
         expect(page.locator("#results [data-agent]")).to_have_count(1)
         expect(page.locator("#results [data-agent] .demo-mark")).to_have_count(0)
         page.locator('.dialog-top [data-action="close"]').click()
         page.locator('.nav [data-page="tasks"]').click()
-        expect(page.locator("h1 .demo-mark")).to_be_visible()
-        page.locator(".task").first.click()
-        expect(page.locator("#dtitle .demo-mark")).to_be_visible()
-        page.keyboard.press("Escape")
+        expect(page.locator("h1 .demo-mark")).to_have_count(0)
+        expect(page.locator(".wide .empty")).to_contain_text("还没有变更申请")
         # 普通 Uvicorn 没有负责接替的父进程，点击时只显示启用说明。
         page.locator("#service-restart").click()
         expect(page.locator("#detail")).to_contain_text("uv run python -m app.server")
@@ -219,5 +218,87 @@ def test_knowledge_workbench(site: str, width: int, tmp_path: Path) -> None:
         page.locator('#results [data-k="detail"]').first.click()
         page.locator('.kb-detail [data-k="versions"]').click()
         expect(page.locator(".kb-version")).to_have_count(1)
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_change_workbench(site: str, width: int, tmp_path: Path) -> None:
+    """从真实工作台发起审查、导入数据、查看进度、签署和回看历史。"""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 900}, locale="zh-CN")
+        page.set_default_timeout(12000)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(site)
+        expect(page.locator(".tile")).to_have_count(8)
+        page.locator(".tile").filter(has_text="造价分析").click()
+        page.locator('[data-specialist="cost"]').click()
+        expect(page.locator("[name=specialist]:checked")).to_have_count(1)
+        page.keyboard.press("Escape")
+        page.locator('.hero [data-action="new"]').click()
+        form = page.locator("#dc-create")
+        expect(form.locator("[name=specialist]:checked")).to_have_count(6)
+        for k, v in {
+            "title": "幕墙 <审查>",
+            "requested_by": "杨工",
+            "zone": "A 座",
+            "option_a": "原饰面",
+            "option_b": "新饰面",
+        }.items():
+            form.locator(f'[name="{k}"]').fill(v)
+        form.locator("#dc-file").set_input_files(
+            {
+                "name": "inputs.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(
+                    {
+                        "area": 150,
+                        "price_a": 40,
+                        "price_b": 50,
+                        "suppliers": [{"name": "甲", "weeks": 12}],
+                    }
+                ).encode(),
+            }
+        )
+        expect(form.locator("#dc-import-note")).to_contain_text("已读取")
+        page.screenshot(path=tmp_path / "change-edit.png")
+        assert page.evaluate(
+            "document.querySelector('#detail').scrollWidth<=document.querySelector('#detail').clientWidth"
+        )
+        form.locator('[value="save"]').click()
+        expect(page.locator(".task")).to_contain_text("幕墙 <审查>")
+        page.reload()
+        page.locator(".task").first.click()
+        page.locator("#dc-edit").click()
+        expect(form.locator('[name="price_b"]')).to_have_value("50")
+        with page.expect_request(lambda r: r.url.endswith("/events"), timeout=30000):
+            form.locator('[value="run"]').click()
+        expect(page.locator("#dc-status")).to_have_text("待专项复核", timeout=35000)
+        expect(page.locator("[data-result]")).to_have_count(6)
+        expect(page.locator(".dc-assessment")).to_contain_text("1500.00")
+        expect(page.locator("#detail .demo-mark")).to_have_count(0)
+        page.screenshot(path=tmp_path / "change-results.png")
+        assert page.evaluate(
+            "document.querySelector('#detail').scrollWidth<=document.querySelector('#detail').clientWidth"
+        )
+        page.keyboard.press("Escape")
+        page.locator("#notify").click()
+        page.locator(".task").first.click()
+        page.locator("#dc-review [name=reviewer]").fill("黄工")
+        page.locator("#dc-review [name=comment]").fill("请补齐报价")
+        page.locator("#dc-review [value=rejected]").click()
+        expect(page.locator("#dc-status")).to_have_text("已退回")
+        page.keyboard.press("Escape")
+        page.reload()
+        page.locator(".task").first.click()
+        expect(page.locator("#dc-detail .note")).to_contain_text("请补齐报价")
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="设计协调", exact=True).click()
+        page.locator("[data-from-issue]").first.click()
+        expect(form.locator("[name=zone]")).not_to_have_value("")
         assert not errors
         browser.close()

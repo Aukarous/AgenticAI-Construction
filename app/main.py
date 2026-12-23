@@ -10,7 +10,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.agent import RoleViolation
+from app.agents.coordination import RoleViolation
+from app.changes.api import change_router
+from app.changes.schemas import ChangeError
+from app.changes.service import ChangeService
 from app.core import ROOT, Settings
 from app.knowledge.api import knowledge_router
 from app.knowledge.schemas import LibraryError
@@ -25,8 +28,8 @@ from app.schemas import (
     Rfi,
     Statistics,
 )
-from app.service import CoordinationService
-from app.workbook import MAX_BYTES, WorkbookError, parse_workbook
+from app.tools.workbook import MAX_BYTES, WorkbookError, parse_workbook
+from app.workflows.coordination import CoordinationService
 
 
 def create_app(
@@ -36,6 +39,7 @@ def create_app(
     config = settings or Settings.from_env()
     repository = Repository(config)
     service = CoordinationService(repository)
+    changes = ChangeService(repository)
     instance = uuid4().hex
     restarting = False
 
@@ -43,14 +47,18 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         """仅在服务真正启动时初始化存储。"""
         repository.initialize()
+        # 仅恢复未完成的执行或已领取的人工决定，待审批次等待人工输入。
+        for run_id in changes.store.initialize():
+            await run_in_threadpool(changes.process, run_id)
         yield
 
     api = FastAPI(title="筑序 AI · 设计协调服务", lifespan=lifespan)
     router = APIRouter(prefix="/api/v1")
     api.mount("/workbench", StaticFiles(directory=ROOT / "app" / "web"), name="workbench")
 
+    @api.exception_handler(ChangeError)
     @api.exception_handler(LibraryError)
-    async def library_error(_: Request, error: LibraryError) -> JSONResponse:
+    async def library_error(_: Request, error: LibraryError | ChangeError) -> JSONResponse:
         """仅反馈经过分类的资料操作错误。"""
         return JSONResponse(status_code=error.status, content={"detail": str(error)})
 
@@ -80,6 +88,8 @@ def create_app(
             '<script defer src="/workbench/restart.js"></script>'
             '<link rel="stylesheet" href="/workbench/knowledge.css">'
             '<script defer src="/workbench/knowledge.js"></script>'
+            '<link rel="stylesheet" href="/workbench/changes.css">'
+            '<script defer src="/workbench/changes.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
@@ -185,6 +195,7 @@ def create_app(
         return repository.review(report_id, decision)
 
     router.include_router(knowledge_router(repository))
+    router.include_router(change_router(changes))
     api.include_router(router)
     return api
 

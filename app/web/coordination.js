@@ -92,7 +92,9 @@
         ${safe(c.filename)} · ${safe(c.revision)} · ${c.page?'第 '+c.page+' 页':safe(c.ifc_id)}</a>
       ${frozen?`<p>${safe(c.excerpt)}</p>`:''}</div>`).join('');
     const button=frozen?'':`<button class="kb-link" data-k="manage" data-issue="${safe(item.issue_id)}"
-      data-query="${safe(item.description)}">${citations.length?'管理依据':'关联资料'}</button>`;
+      data-query="${safe(item.description)}">${citations.length?'管理依据':'关联资料'}</button>
+      <button class="kb-link" data-from-issue="${safe(item.issue_id)}" data-zone="${safe(item.zone)}"
+        data-reason="${safe(item.description)}">发起变更审查</button>`;
     const name=item.linked_document || (citations.length?'已确认资料':'缺少关联资料');
     return `<small>截止 ${safe(item.due_date)} · ${safe(name)}${label}</small>${links}${warning}${button}`;
   }
@@ -355,7 +357,7 @@
   window.addEventListener('knowledge:linked', () => {
     if (page === 'coordination') refresh();
   });
-  // 重启后沿用当前统计日重新查询，保留首页临时任务和当前导航。
+  // 重启后沿用当前统计日重新查询，保留当前导航。
   window.addEventListener('workbench:restarted', () => {
     if (page === 'coordination') refresh();
   });
