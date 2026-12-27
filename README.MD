@@ -158,6 +158,24 @@ $env:RUN_BROWSER = "1"
 uv run --group browser python -m pytest -q
 ```
 
+### 开发与评测
+
+在项目根目录执行以下命令。脚本会运行 pytest、读取最近三次提交，并测量六个专业智能体的本地执行时间。生成的单文件首页可离线打开，在工作台下方查看实测结果。
+
+```powershell
+uv run python -m scripts.report data/dashboard.html
+```
+
+如需覆盖浏览器用例，请先按上方测试说明安装浏览器依赖并设置 `RUN_BROWSER=1`。通过率按通过数除以通过、失败和错误数之和计算，跳过项单列。专业评测 v1 为每个专业分别检查资料齐全时的计算或依据、缺证时的人工复核分流。每个专业预热后交替运行两个样例，共 200 次，仅计入专业分析调用时间。外部模型、网络和持久化耗时另计。
+
+发布前在干净分支生成快照。发布环境使用独立的 Python 和 `swanlab==0.10.7`，通过本机登录或 `SWANLAB_API_KEY` 鉴权。按私有配置设置 `DASH_WORKSPACE`、`DASH_PROJECT`、`DASH_PROJECT_ID`、`DASH_RUN`（短标识）、`DASH_RUN_ID`（完整标识）、`DASH_HTML_KEY` 和 `DASH_PREVIOUS_SHA256`（已核对的上一版云端文件摘要）。
+
+```powershell
+python scripts/publish_dashboard.py data/dashboard.html
+```
+
+仅在发布评测时同步。首页会展示分支名、最近提交标题和汇总值。脚本校验唯一的私有首页实验，在原 HTML 指标下一步写入快照与数值，再回读文件。网络中断后使用同一命令追加 `--verify` 核对版本。按时间查看各步即可比较不同版本的结果。
+
 ## 后续规划
 
 - **工程资料扩展**：增加现场照片、更多 BIM 构件类型与图纸几何信息。

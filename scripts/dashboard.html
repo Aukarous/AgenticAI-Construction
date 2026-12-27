@@ -1,0 +1,118 @@
+<style>
+/* 面板独立于工作台重绘区域，仅在首页显示。 */
+body:has(.nav [data-page="home"][aria-current="page"]) #dev-report{display:block}
+#dev-report{display:none;padding:24px 0 40px;border-top:1px solid #d3dedf;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#dev-report .dr-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+#dev-report h2{font-size:21px}
+#dev-report .dr-badge{font-size:12px;font-weight:600;background:#dbf1eb;color:#006a5c;padding:4px 10px;border-radius:7px}
+#dev-report .dr-note{font-size:13px;color:var(--text);margin-bottom:18px}
+#dev-report .dr-grid{display:grid;grid-template-columns:2fr 3fr;gap:18px}
+#dev-report article{border-radius:var(--radius);border:1px solid var(--line);background:white;box-shadow:var(--shadow);padding:20px 22px;min-width:0}
+#dev-report h3{font-size:16px;margin-bottom:14px}
+#dev-report .dr-value{font-size:28px;font-weight:700;letter-spacing:-.5px;line-height:1.25}
+#dev-report small{font-size:12px;font-weight:400;color:var(--text);letter-spacing:0}
+#dev-report .dr-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#dev-report ol{padding:0;list-style:none;margin:14px 0 0}
+#dev-report li{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:13px}
+#dev-report code{color:#007767;font-size:12px}
+#dev-report .dr-bar{display:flex;overflow:hidden;background:#edf1f2;border-radius:6px;height:8px;margin:16px 0 10px}
+#dev-report .dr-tests{display:flex;gap:8px 16px;flex-wrap:wrap;font-size:13px}
+#dev-report .dr-tests span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--dot);margin-right:6px}
+#dev-report .dr-agents{grid-column:1/-1}
+#dev-report table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+#dev-report th,#dev-report td{padding:11px 0;text-align:right;border-bottom:1px solid var(--line)}
+#dev-report th{text-align:right;color:var(--text);font-size:12px;font-weight:500}
+#dev-report tr>:first-child{text-align:left;width:33%}
+#dev-report td:nth-child(2){font-weight:600}
+#dev-report .dr-agents .dr-note{margin:14px 0 0}
+@media(max-width:760px){
+ #dev-report .dr-grid{grid-template-columns:1fr;gap:12px}
+ #dev-report article{padding:16px}
+ #dev-report table{font-size:12px}
+ #dev-report h2{font-size:18px}
+}
+</style>
+<section class="wrap" id="dev-report" aria-labelledby="dr-title">
+  <div class="dr-heading"><h2 id="dr-title">开发与评测</h2><span class="dr-badge">实测快照</span></div>
+  <p class="dr-note">上方工作台使用演示数据。以下结果来自 Git 记录和本次本机测试，更新于 <time id="dr-time"></time>。</p>
+  <div class="dr-grid">
+    <article>
+      <h3>开发进度</h3>
+      <div class="dr-line"><div class="dr-value" id="dr-count"></div><small id="dr-version"></small></div>
+      <ol id="dr-history" aria-label="近期提交"></ol>
+    </article>
+    <article>
+      <h3>自动化测试</h3>
+      <div class="dr-line"><div class="dr-value" id="dr-rate"></div><small id="dr-duration"></small></div>
+      <div class="dr-bar" id="dr-bar" aria-hidden="true"></div>
+      <div class="dr-tests" id="dr-tests"></div>
+    </article>
+    <article class="dr-agents">
+      <h3>Agent 性能评测</h3>
+      <table aria-label="各专业正确性与执行耗时">
+        <thead><tr><th scope="col">专业</th><th scope="col">通过 / 用例</th><th scope="col">P50 (μs)</th><th scope="col">P95 (μs)</th></tr></thead>
+        <tbody id="dr-results"></tbody>
+      </table>
+      <p class="dr-note">每个专业各测资料齐全和缺证两例，预热后共计时 200 次。耗时仅覆盖本机专业分析。单位为微秒。P50 为中位耗时，P95 表示 95% 的调用在该时间内完成。</p>
+    </article>
+  </div>
+</section>
+<script>
+(() => {
+  const report = __REPORT_JSON__;
+  const byId = id => document.getElementById('dr-' + id);
+  // 以纯文本展示提交与分支信息，防止标题中的标记被解释为页面元素。
+  /** 创建子节点并返回它，供调用者设置展示属性。
+   * @param {HTMLElement} parent
+   * @param {string} tag
+   * @param {string} value
+   * @returns {HTMLElement}
+   */
+  function append(parent, tag, value) {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    parent.append(element);
+    return element;
+  }
+  byId('time').textContent = report.date + ' · ' + report.suite;
+  byId('count').textContent = report.commits + ' 次提交';
+  byId('version').textContent = [report.branch, report.commit.slice(0, 8),
+    report.dirty ? '含本地改动' : '已提交版本'].join(' · ');
+  for (const entry of report.history.slice(0, 3)) {
+    const item = append(byId('history'), 'li', '');
+    const sha = append(item, 'code', entry.sha.slice(0, 8));
+    sha.title = entry.date;
+    append(item, 'span', entry.title);
+  }
+
+  const tests = report.tests;
+  const results = [
+    ['通过', tests.passed, '#007f70'], ['失败', tests.failed, '#bc3b39'],
+    ['错误', tests.errors, '#ae5316'], ['跳过', tests.skipped, '#7a8c94']
+  ];
+  // 排除跳过项。空集合单独展示，避免将零用例误读为全部通过。
+  const executed = tests.passed + tests.failed + tests.errors;
+  const rate = executed ? (100 * tests.passed / executed).toFixed(1) + '%' : '暂无结果';
+  byId('rate').textContent = rate;
+  append(byId('rate'), 'small', '  通过率（排除跳过项）');
+  byId('duration').textContent = '耗时 ' + tests.seconds.toFixed(2) + ' 秒';
+  for (const [label, count, color] of results) {
+    const stat = append(byId('tests'), 'span', label + ' ' + count);
+    stat.style.setProperty('--dot', color);
+    if (count) {
+      const part = append(byId('bar'), 'span', '');
+      part.style.flex = String(count);
+      part.style.background = color;
+    }
+  }
+
+  for (const agent of report.agents) {
+    const row = append(byId('results'), 'tr', '');
+    append(row, 'td', agent.name);
+    const score = append(row, 'td', agent.passed + ' / ' + agent.total);
+    score.style.color = agent.passed === agent.total ? '#007767' : '#b33736';
+    append(row, 'td', (agent.p50_ms * 1000).toFixed(2));
+    append(row, 'td', (agent.p95_ms * 1000).toFixed(2));
+  }
+})();
+</script>
