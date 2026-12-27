@@ -270,38 +270,46 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         embedding_url="https://example.invalid",
         embedding_model="demo",
         embedding_key="test",
+        internal_external=True,
     )
     with (
         TestClient(create_app(config)) as session,
         patch("app.knowledge.models.httpx.post") as send,
     ):
-        upload(session, pdf("车库净高为 2.20 米"))
+        from authorization import accounts, approve, classify
+
+        accounts(config, session)
+        classify(session, upload(session, pdf("车库净高为 2.20 米")).json()["id"])
         session.post(KB + "/ask", json={"query": "车库"})
         send.assert_not_called()
         send.return_value = response(
             {"choices": [{"message": {"content": "车库净高为 2.20 米 [1]"}}]}
         )
-        result = session.post(KB + "/ask", json={"query": "车库", "use_model": True}).json()
+
+        def approved_ask() -> httpx.Response:
+            """用相同证据和两个账号验证单次授权。"""
+            body = {"query": "车库", "use_model": True}
+            held = session.post(KB + "/ask", json=body)
+            assert "审批" in held.json()["method"]
+            approve(session)
+            return session.post(KB + "/ask", json=body)
+
+        result = approved_ask().json()
         assert result["method"] == "gpt-6-luna"
         send.return_value = response(
             {"choices": [{"message": {"content": "车库净高为 2.20 毫米 [1]"}}]}
         )
-        assert (
-            session.post(KB + "/ask", json={"query": "车库", "use_model": True})
-            .json()["method"]
-            .startswith("原文摘录")
-        )
+        assert approved_ask().json()["method"].startswith("原文摘录")
         send.return_value = response({"choices": [{"message": {"content": "错误 99 米 [5]"}}]})
-        assert (
-            session.post(KB + "/ask", json={"query": "车库", "use_model": True})
-            .json()["method"]
-            .startswith("原文摘录")
-        )
+        assert approved_ask().json()["method"].startswith("原文摘录")
         send.return_value = response(
             {"choices": [{"message": {"content": "识别得到的扫描文字"}}]}
         )
         scanned = upload(session, pdf(""), code="scan", vision="true").json()
         assert not scanned["ready"] and scanned["status"] == "Draft"
+        classify(session, scanned["id"], "public")
+        session.headers.update({"x-data-level": "public"})
+        session.post(f"{VERSIONS}/{scanned['id']}/parse?vision=true").raise_for_status()
         assert send.call_args.kwargs["json"]["model"] == "gpt-6.1-terra"
         scan_path = f"{VERSIONS}/{scanned['id']}"
         part_id = session.get(scan_path + "/chunks").json()[0]["id"]
@@ -309,7 +317,17 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         assert retried.status_code == 200 and retried.json()["status"] == "Draft"
         assert session.get(scan_path + "/chunks").json()[0]["extraction"] == "gpt-6.1-terra"
         send.return_value = response({"data": [{"index": 0, "embedding": [1, 0]}]})
+        remote = KB + "/reindex?vectors=true"
+        assert session.post(remote).status_code == 409
+        approve(session)
         assert session.post(KB + "/reindex?vectors=true").json()["vectors"] == 1
+        assert (
+            session.post(
+                KB + "/search", json={"query": "语义匹配", "mode": "semantic"}
+            ).status_code
+            == 409
+        )
+        approve(session)
         assert (
             session.post(KB + "/search", json={"query": "语义匹配", "mode": "semantic"}).json()[
                 0

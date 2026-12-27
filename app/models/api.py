@@ -4,6 +4,7 @@ import pymupdf
 from fastapi import APIRouter
 
 from app.core import Settings
+from app.governance.gate import bind
 from app.knowledge.local_embedding import MODEL_HOME, MODEL_NAME, embed_local
 from app.knowledge.models import chat, recognize
 
@@ -43,6 +44,7 @@ def model_router(settings: Settings) -> APIRouter:
     @router.post("/models/text/test")
     def test_text() -> dict[str, object]:
         """向文本模型发送虚构短句，测试会产生 API 请求。"""
+        bind("连通验证", [])
         result = chat(settings, "简洁回答测试问题。", "请只回复 OK。")
         return {"name": settings.text_model, "success": bool(result)}
 
@@ -53,6 +55,7 @@ def model_router(settings: Settings) -> APIRouter:
             page = document.new_page(width=300, height=80)
             page.insert_text((20, 45), "TEST 2200 mm", fontsize=18)
             image = page.get_pixmap().tobytes("png")
+        bind("连通验证", [])
         result = recognize(settings, image)
         return {"name": settings.vision_model, "success": bool(result)}
 

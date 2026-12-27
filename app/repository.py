@@ -92,6 +92,12 @@ class Repository:
             ).fetchone()
             for statement in (*SCHEMA, *LIBRARY_SCHEMA):
                 db.execute(statement)
+            from app.checks.service import setup
+            from app.governance.access import SCHEMA as ACCESS_SCHEMA
+
+            for sql in ACCESS_SCHEMA:
+                db.execute(sql)
+            setup(db)
             if self.settings.local_embedding:
                 initialized = db.execute(
                     "SELECT 1 FROM vector_sync_meta WHERE name='bootstrap'"

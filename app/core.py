@@ -30,6 +30,10 @@ class Settings:
     openai_native: bool = False
     qdrant_collection: str = "engineering_knowledge_v1"
 
+    internal_external: bool = False
+    private_url: str = ""
+    private_key: str = field(default="", repr=False)
+
     @property
     def model_available(self) -> bool:
         """知识问答与扫描页识别需要独立授权，不继承周报的默认行为。"""
@@ -62,6 +66,9 @@ class Settings:
         return cls(
             database=Path(path) if path else ROOT / "data" / "demo.sqlite3",
             demo=not path,
+            internal_external=os.getenv("PROJECT_ALLOW_INTERNAL") == "1",
+            private_url=os.getenv("PROJECT_PRIVATE_URL", ""),
+            private_key=os.getenv("PROJECT_PRIVATE_KEY", ""),
             model_url=model_url,
             model_key=model_key,
             knowledge_ai=ai_env == "1" if ai_env is not None else bool(model_key),

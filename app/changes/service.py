@@ -40,8 +40,8 @@ class ChangeService:
                 return assessment.model_copy(
                     update={"narrative": text, "wording": self.settings.text_model}
                 )
-        except LibraryError:
-            pass
+        except LibraryError as exc:
+            return assessment.model_copy(update={"wording": "本地摘要 · " + str(exc)})
         return assessment.model_copy(
             update={"wording": "模型不可用或数字无法核验，保留本地摘要"}
         )
@@ -58,6 +58,13 @@ class ChangeService:
                 """游标随每个专业的分析结果一起提交。"""
                 self.store.progress(run_id, key, finding)
 
+            from app.governance.gate import bind
+
+            bind(
+                "设计变更",
+                [doc.version_id for doc in run.context.documents],
+                run.context.model_dump_json(exclude={"as_of"}),
+            )
             state = execute(
                 self.store.checkpoints,
                 run_id,

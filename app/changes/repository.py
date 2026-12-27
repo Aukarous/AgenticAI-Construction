@@ -213,7 +213,10 @@ class ChangeStore:
             docs = resolve(db, self.database, change.documents, today)
             if any(d.agent and d.agent not in agents for d in docs):
                 raise ChangeError("所选资料包含未参与审查的专业，请调整专业或资料")
+            from app.checks.service import issues_for_change
+
             ctx = Context(
+                checks=issues_for_change(db, self.project, change_id),
                 change_id=change_id,
                 revision=detail.revision,
                 as_of=today,
@@ -287,6 +290,13 @@ class ChangeStore:
             if review.decision == "approved":
                 if run.status == "pending" and not review.comment:
                     raise ChangeError("有风险的审查通过时须填写复核意见")
+                from app.checks.service import issues_for_change
+
+                if (
+                    issues_for_change(db, self.project, run.context.change_id)
+                    != run.context.checks
+                ):
+                    raise ChangeError("关联的工程发现已变化，请重新审查", 409)
                 latest = resolve(db, self.database, run.context.change.documents, date.today())
                 if latest != run.context.documents:
                     raise ChangeError("依据发生变化，请退回并重新分析", 409)

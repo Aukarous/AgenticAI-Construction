@@ -171,3 +171,33 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 | 409 | 重新读取当前版本或状态，检查重复编号、失效依据或已签署的批次 |
 | 413 | 核对文件大小及所用上传接口 |
 | 422 | 依据 `detail` 修正请求字段、日期、专业参数或复核意见 |
+
+## 工程审查与项目授权
+
+接口统一使用 `/api/v1` 前缀。指定数据库建立首位管理员后，工作台通过登录接口取得会话 Cookie。接口从会话读取身份。可用 `X-Data-Level` 声明输入等级，默认 internal。服务端按资料和任务核定实际级别。
+
+| 方法 | 相对路径 | 用途 |
+| --- | --- | --- |
+| GET | `/checks/options`、`/checks/template` | 读取规则和字段选项、下载独立的属性表模板 |
+| GET / POST | `/checks/rules` | 读取全部规则或按名称追加版本 |
+| GET | `/checks/versions/{id}/candidates` | 按 parameter、query 和 semantic 检索 PDF 候选 |
+| POST | `/checks/versions/{id}/suggest` | 指定 chunk_id 与 parameter，申请生成待核对的原文候选 |
+| POST / GET | `/checks/runs` | 提交版本、规则、对象及人工摘录，或列出历史任务 |
+| GET | `/checks/runs/{id}` | 查询状态、资料快照及核验覆盖情况 |
+| GET | `/checks/runs/{id}/events`、`facts`、`findings`、`export` | 分别查阅进度、参数、发现和导出报告。事件支持 after，参数支持 offset |
+| POST | `/checks/runs/{id}/retry` | 重试失败任务，保留原执行记录 |
+| POST | `/checks/findings/{id}/review`、`link` | 登记复核意见，或关联 change_id、issue_id 其中一个 |
+| POST | `/governance/login`、`logout` | 登录或注销 |
+| GET | `/governance/me`、`sources`、`approvals`、`events` | 取得会话、资料分级、可见审批和审计记录 |
+| GET / POST | `/governance/members` | 管理员查阅或新增成员 |
+| POST | `/governance/members/{name}/disable` | 停用会话并撤销待处理授权 |
+| PATCH | `/document-versions/{id}/classification` | 提交 level 和 reason，并撤销关联的在途许可 |
+| POST | `/governance/approvals/{id}/decision`、`resume` | 提交决定与依据，或由原申请人继续任务 |
+
+提交审查示例使用已核验的版本 12 和规则 1。返回 202 后用返回的 id 查询执行状态。原件缺失、版本过期或证据不匹配时查看任务错误，修正输入后重新发起。
+
+```json
+{"versions":[12],"rules":[1],"objects":["D-01"],"facts":[]}
+```
+
+复查时提交原任务编号 parent 和更新后的版本编号。复核关闭时提供 action、reason 和关联复查编号 child。

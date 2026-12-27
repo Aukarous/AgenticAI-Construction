@@ -49,6 +49,17 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         """仅在服务真正启动时初始化存储。"""
         repository.initialize()
+        from app.checks.service import process
+
+        # 上次未提交结论的任务可从已冻结的资料重新计算。
+        with repository.transaction(write=True) as db:
+            db.execute("UPDATE check_runs SET status='queued' WHERE status='running'")
+            queued = [
+                r[0] for r in db.execute("SELECT id FROM check_runs WHERE status='queued'")
+            ]
+            db.execute("UPDATE approval_requests SET status='interrupted' WHERE status='used'")
+        for key in queued:
+            await run_in_threadpool(process, repository, key)
         # 仅恢复未完成的执行或已领取的人工决定，待审批次等待人工输入。
         for run_id in changes.store.initialize():
             await run_in_threadpool(changes.process, run_id)
@@ -88,6 +99,12 @@ def create_app(
     @api.exception_handler(LibraryError)
     async def library_error(_: Request, error: LibraryError | ChangeError) -> JSONResponse:
         """仅反馈经过分类的资料操作错误。"""
+        from app.governance.gate import Held
+
+        if isinstance(error, Held):
+            return JSONResponse(
+                status_code=error.status, content={"detail": str(error), "task": error.task}
+            )
         return JSONResponse(status_code=error.status, content={"detail": str(error)})
 
     @api.exception_handler(MissingReport)
@@ -118,6 +135,8 @@ def create_app(
             '<script defer src="/workbench/knowledge.js"></script>'
             '<link rel="stylesheet" href="/workbench/changes.css">'
             '<script defer src="/workbench/changes.js"></script>'
+            '<link rel="stylesheet" href="/workbench/checks.css">'
+            '<script defer src="/workbench/checks.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
@@ -225,6 +244,11 @@ def create_app(
     router.include_router(knowledge_router(repository))
     router.include_router(model_router(config))
     router.include_router(change_router(changes))
+    from app.checks.api import router_for
+    from app.governance.api import install
+
+    router.include_router(router_for(repository))
+    router.include_router(install(api, repository))
     api.include_router(router)
     return api
 

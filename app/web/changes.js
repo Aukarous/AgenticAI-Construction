@@ -344,7 +344,8 @@
       ${report?`<section class="dc-assessment"><h3>${report.route==='human_review'?'专项复核依据':'常规审批依据'}</h3>
         ${group('转审原因',report.reasons)}${group('专业分歧与权衡',report.conflicts)}${group('待补证据',report.missing_evidence)}
         <h3>综合审查报告</h3><p class="dc-lines">${safe(report.summary)}</p>
-        ${report.narrative?'<h3>模型整理</h3><p>'+safe(report.narrative)+'</p>':''}<small>${safe(report.wording)}</small></section>`:''}
+        ${report.narrative?'<h3>模型整理</h3><p>'+safe(report.narrative)+'</p>':''}<small>${safe(report.wording)}</small>
+        ${["ready","pending"].includes(run.status) && run.context.use_model && !report.narrative?`<button class="kb-link" data-resume-summary="${safe(run.id)}">继续整理摘要</button>`:''}</section>`:''}
       <details class="dc-block"><summary>冻结的审查依据 · ${ctx.documents.length} 份引用</summary>
         ${documents} ${group('区域台账',ctx.issues.map(i=>i.issue_id+' · '+i.status+' · '+i.description))}
         ${inputSummary(ctx.change.inputs)}

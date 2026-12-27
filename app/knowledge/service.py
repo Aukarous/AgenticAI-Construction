@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from app.governance.gate import batch_verified, bind, outbound
 from app.knowledge import models
 from app.knowledge import repository as store
 from app.knowledge.citations import intact
@@ -45,6 +46,10 @@ class KnowledgeService:
             return parse_pdf(data, self.settings, vision)
         if vision:
             raise LibraryError("扫描识别仅适用于 PDF")
+        if kind == "xlsx":
+            from app.tools.properties import workbook
+
+            return workbook(data)
         return parse_spaces(data, extracted=kind == "json")
 
     def _original(self, item: Version) -> Path:
@@ -75,16 +80,21 @@ class KnowledgeService:
         if not filename or len(filename) > 240 or any(c in filename for c in "/\\\r\n\0"):
             raise LibraryError("文件名无效")
         ext = Path(filename).suffix.lower()
-        if ext not in {".pdf", ".ifc", ".json"}:
-            raise LibraryError("只接受 PDF、IFC 或空间清单 JSON", 415)
-        kind: Kind = {".pdf": "pdf", ".ifc": "ifc", ".json": "json"}[ext]
+        if ext not in {".pdf", ".ifc", ".json", ".xlsx"}:
+            raise LibraryError("只接受 PDF、IFC、属性表 XLSX 或空间清单 JSON", 415)
+        kind: Kind = {".pdf": "pdf", ".ifc": "ifc", ".json": "json", ".xlsx": "xlsx"}[ext]
         code = code.strip() or Path(filename).stem
         if document_id is not None:
             with self.repository.transaction() as db:
                 code = store.list_versions(db, document_id)[0].code
         if not 1 <= len(code) <= 120:
             raise LibraryError("资料编号长度须为 1 至 120 个字符")
-        parts = self._parse(kind, data, vision)
+        # 上传时先建立版本，资料定级后才能明确指定外发页。
+        if vision and kind != "pdf":
+            raise LibraryError("仅支持识别 PDF")
+        if vision:
+            meta = meta.model_copy(update={"status": "Draft"})
+        parts = self._parse(kind, data, False)
         if any(p.extraction == self.settings.vision_model for p in parts):
             meta = meta.model_copy(update={"status": "Draft"})
         tokens = store.index_terms(code, filename, parts)
@@ -137,7 +147,25 @@ class KnowledgeService:
                         temp.replace(output)
                     finally:
                         temp.unlink(missing_ok=True)
-                return result
+                pending = result
+            if vision:
+                # 新资料尚未分级，先显示草稿供核定。异常时仍能从目录找到原件。
+                with self.repository.transaction() as db:
+                    from app.governance.gate import levels
+
+                    classified = levels(db, [pending.id])[0]["classified"]
+                if classified:
+                    return self.reparse(pending.id, True)
+                from app.governance.access import audit
+
+                with self.repository.transaction(write=True) as db:
+                    audit(
+                        db,
+                        "等待资料分级",
+                        str(pending.id),
+                        {"purpose": "扫描识别", "sources": [pending.id]},
+                    )
+            return pending
         except sqlite3.IntegrityError as exc:
             raise LibraryError(
                 "资料编号已建档或版本号重复，请在已有资料下新增不同版本", 409
@@ -182,6 +210,12 @@ class KnowledgeService:
     def reparse(self, version_id: int, vision: bool) -> Version:
         """同一原件重解析不提升历史版本，图文模型结果需人工核对。"""
         item, path = self.original(version_id)
+        if vision:
+            bind("扫描识别", [version_id], item.updated_at.isoformat())
+        if vision:
+            with self.repository.transaction() as db:
+                if any(q.extraction.startswith("人工") for q in store.chunks(db, item.id)):
+                    raise LibraryError("存在人工校对结果，请逐页识别以保留修订", 409)
         parts = self._parse(item.kind, path.read_bytes(), vision)
         tokens = store.index_terms(item.code, item.filename, parts)
         if any(p.extraction == self.settings.vision_model for p in parts):
@@ -219,6 +253,8 @@ class KnowledgeService:
             target = next((part for part in fragments if part.id == chunk_id), None)
             if target is None:
                 raise LibraryError("片段不存在", 404)
+            if target.properties:
+                raise LibraryError("请修订属性表或模型原件并上传新版本", 409)
             target.text = text
             if extraction:
                 target.extraction = extraction
@@ -264,6 +300,7 @@ class KnowledgeService:
             raise
         except (RuntimeError, ValueError, IndexError) as exc:
             raise LibraryError("页面无法读取") from exc
+        bind("单页识别", [version_id], str(chunk_id))
         text = models.recognize(self.settings, image)
         if not text.strip():
             raise LibraryError("页面未识别出文字，请人工核对")
@@ -317,6 +354,7 @@ class KnowledgeService:
 
             results = candidates(self.settings, request.query)
             semantic_hits = {}
+        bind("远程向量", [], request.model_dump_json())
         vector = (
             models.embed(self.settings, [request.query])[0]
             if request.mode in {"semantic", "vector"} and not self.settings.local_embedding
@@ -364,15 +402,33 @@ class KnowledgeService:
             if not self.settings.embeddings_available:
                 raise LibraryError("请先配置向量模型", 409)
             with self.repository.transaction() as db:
-                rows = db.execute("SELECT id,payload FROM usable_chunks ORDER BY id").fetchall()
-            for offset in range(0, len(rows), 16):
-                batch = rows[offset : offset + 16]
-                texts = [json.loads(r["payload"])["text"][:4000] for r in batch]
-                values = models.embed(self.settings, texts)
-                computed.extend(
-                    (json.dumps(v), self.settings.embedding_model, r["id"], r["payload"])
-                    for r, v in zip(batch, values, strict=True)
-                )
+                rows = db.execute(
+                    "SELECT id,payload,version_id FROM usable_chunks ORDER BY id"
+                ).fetchall()
+            if rows:
+                # 一次授权绑定整批待索引原文，分包只改变传输大小。
+                texts = [json.loads(row["payload"])["text"][:4000] for row in rows]
+                bind("远程向量", [r["version_id"] for r in rows])
+                hashes = [hashlib.sha256(t.encode()).hexdigest() for t in texts]
+                with outbound(
+                    self.settings, "远程向量", self.settings.embedding_model, hashes
+                ) as route:
+                    token = batch_verified.set(route)
+                    try:
+                        for offset in range(0, len(rows), 16):
+                            batch = rows[offset : offset + 16]
+                            values = models.embed(self.settings, texts[offset : offset + 16])
+                            computed.extend(
+                                (
+                                    json.dumps(v),
+                                    self.settings.embedding_model,
+                                    r["id"],
+                                    r["payload"],
+                                )
+                                for r, v in zip(batch, values, strict=True)
+                            )
+                    finally:
+                        batch_verified.reset(token)
         with self.repository.transaction(write=True) as db:
             if computed:
                 updated = db.executemany(

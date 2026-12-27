@@ -20,18 +20,21 @@ class BimAgent(Specialist):
             d.ifc_id for d in context.documents if d.ifc_id and d.agent in (self.key, None)
         ]
         risks = [f"{i.issue_id} · {i.description}" for i in active]
+        risks.extend(context.checks)
         missing = [] if context.issues else ["该区域无可核对的协调台账记录"]
         text = (
             f"{context.change.zone} 有 {len(active)} 项未关闭问题，选定 {len(spaces)} 个空间。"
         )
-        if missing:
+        if context.checks:
+            text += f" 另有 {len(context.checks)} 组关联资料检查结果。"
+        if missing and not context.checks:
             text = "尚无法确认该区域的协调问题。"
         return self.finding(
             text,
             "核对区域台账和接口，再由专业负责人确认。"
             if missing or risks
             else "保留区域台账核对记录。",
-            sources=[f"问题 {i.issue_id}" for i in context.issues],
+            sources=[f"问题 {i.issue_id}" for i in context.issues] + context.checks,
             risks=risks,
             missing=missing,
             assumptions=["按区域名称精确匹配，采用执行时状态。未检查模型几何。"],

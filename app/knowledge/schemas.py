@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Label = Annotated[str, StringConstraints(min_length=1, max_length=120)]
 Status = Literal["Draft", "Approved", "For Coordination", "Superseded", "Archived"]
-Kind = Literal["pdf", "ifc", "json"]
+Kind = Literal["pdf", "ifc", "json", "xlsx"]
 
 
 class Contract(BaseModel):
@@ -57,6 +57,7 @@ class Fragment(Contract):
     name: str | None = None
     space_type: str | None = None
     storey: str | None = None
+    properties: dict[str, dict[str, object]] = Field(default_factory=dict)
     extraction: str = "文本"
 
     @property

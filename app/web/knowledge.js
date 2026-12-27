@@ -18,7 +18,7 @@
   const statusNames = {Draft:'草稿',Approved:'已批准','For Coordination':'协调用',
     Superseded:'已替代',Archived:'已归档'};
   const methods = {keyword:'全文检索', tfidf:'本地 TF-IDF', hybrid:'本地混合排序'};
-  const formats = {pdf:'PDF',ifc:'IFC',json:'空间清单'};
+  const formats = {pdf:'PDF',ifc:'IFC',json:'空间清单',xlsx:'构件属性表'};
   /** @type {Version[]} */
   let documents = [];
   /** @type {Piece[]} */
@@ -40,7 +40,7 @@
   async function api(path, method='GET', payload) {
     const json = payload && !(payload instanceof FormData);
     const res = await fetch('/api/v1' + path, {method, cache:'no-store',mode:'same-origin',
-      headers:json ? {'Content-Type':'application/json'} : {},
+      headers:{...(json?{'Content-Type':'application/json'}:{}),'X-Data-Level':sessionStorage.getItem('sendLevel')||'internal'},
       body:json ? JSON.stringify(payload) : payload});
     const data = await res.json().catch(() => null);
     if (!res.ok || data === null) {
@@ -200,15 +200,15 @@
       ['source','资料来源',file?.source||'','如 设计院'],['owner','负责人',file?.owner||'','登记人姓名']
     ];
     show(edit?'核验资料':file?'上传新版本':'上传资料',`<form id="kb-upload" class="kb-form">
-      ${edit?`<p>${safe(file.filename)}</p>`:`<label>选择 PDF、IFC 或空间清单 JSON（上限 32 MiB）
-        <input name="file" type="file" accept=".pdf,.ifc,.json" required></label>`}
+      ${edit?`<p>${safe(file.filename)}</p>`:`<label>选择 PDF、IFC、构件属性 XLSX 或空间清单 JSON（上限 32 MiB）
+        <input name="file" type="file" accept=".pdf,.ifc,.json,.xlsx" required></label>`}
       <div class="kb-pair">${fields.map(([key,label,value,hint])=>`<label>${label}
         <input name="${key}" value="${safe(value)}" placeholder="${hint}" maxlength="${key==='revision'?64:80}"
         ${(key==='code'&&file)||(key==='revision'&&edit&&file.revision)?'readonly':''} ${key==='code'?'required':''}></label>`).join('')}
         <label>文件日期<input name="date" type="date" value="${edit?file.date:date}" required></label>
         <label>资料状态<select name="status">${options(statusNames,edit?file.status:'Draft')}</select></label>
       </div>
-      ${!edit&&overview?.model_available?'<label><input type="checkbox" name="vision"> 允许发送无文本 PDF 页面给图文模型识别，识别后需人工核验</label>':''}
+      ${!edit&&overview?.model_available?'<label><input type="checkbox" name="vision">登记扫描草稿，分级后再到详情中申请识别</label>':''}
       <div class="note">仅「已批准」与「协调用」且资料齐全的版本会成为在用版本，替换先前依据。草稿可稍后补全。</div>
       <p class="error" role="alert"></p>
       <div class="bottom"><button class="btn primary" type="submit">${edit?'保存并核验':'上传并解析'}</button></div></form>`);
@@ -486,12 +486,6 @@
   }
 
   // 在服务版中复用原导航和弹窗。独立 HTML 不加载本脚本，仍能离线展示。
-  document.querySelectorAll('.person').forEach(button=>{
-    const label=button.getAttribute('aria-label')||button.textContent.trim();
-    markDemo(button,'');
-    button.title=label+' · 仅供演示，未接入后端';
-    if (button.hasAttribute('aria-label')) button.setAttribute('aria-label',button.title);
-  });
   markEntries(app);
   const openDialog=window.show;
   /** @param {string} title @param {string} html @param {boolean} [gallery] @return {void} */
@@ -524,6 +518,7 @@
     history.replaceState(null,'',view==='search'?'#knowledge':'#documents');
     app.innerHTML=`<section class="kb-page"><div class="page-top">
       <div><div class="eyebrow" id="kb-origin">工程知识库</div><h1>${view==='files'?'项目资料':'资料检索'}</h1></div>
+      <button class="btn" data-checks>工程审查</button>
       <button class="btn primary" data-k="new">${icon('plus')} 上传资料</button>
       </div><div id="kb-content" aria-live="polite"><p class="empty">正在读取资料…</p></div></section>`;
     paint();

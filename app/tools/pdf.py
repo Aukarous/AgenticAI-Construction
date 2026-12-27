@@ -66,6 +66,24 @@ def parse_pdf(data: bytes, settings: Settings, vision: bool = False) -> list[Fra
         raise
     except (RuntimeError, ValueError, TypeError, OverflowError) as exc:
         raise LibraryError("PDF 无法读取，请检查文件是否损坏") from exc
+    if not scans:
+        return parts
+    # 同批所有页面由同一个许可绑定。客户端无法补充未选定的页。
+    import hashlib
+
+    from app.governance.gate import batch_verified, outbound
+
+    pages = {str(k + 1): hashlib.sha256(v).hexdigest() for k, v in scans.items()}
+    with outbound(settings, "扫描识别", settings.vision_model, pages) as destination:
+        token = batch_verified.set(destination)
+        try:
+            return _ocr(parts, scans, settings)
+        finally:
+            batch_verified.reset(token)
+
+
+def _ocr(parts: list[Fragment], scans: dict[int, bytes], settings: Settings) -> list[Fragment]:
+    """在本批获准范围内逐页识别，保留原页码。"""
     for i, image in scans.items():
         text = recognize(settings, image)
         parts[i] = Fragment(

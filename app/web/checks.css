@@ -1,0 +1,29 @@
+/* 复用服务工作台色板，证据长文本和参数表在窄屏独立换行。 */
+#review-desk{width:min(1080px,96vw);max-width:none;max-height:92dvh;border:0;padding:0;border-radius:18px;background:#f6f8fa;color:var(--ink);box-shadow:0 14px 60px #17394a38}
+#review-desk .rd-head{position:sticky;top:0;z-index:2;background:white;border-bottom:1px solid var(--line);padding:14px 22px}
+#review-desk .rd-head strong{font-size:17px;margin-right:auto}
+#review-desk :is(section,article,details){border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0;background:white;min-width:0}
+#review-desk summary{cursor:pointer;color:var(--accent);font-weight:600}
+#review-desk h3{margin:0 0 8px;font-size:16px}
+#review-desk :is(p,small){color:var(--text);line-height:1.65;white-space:pre-line;font-size:13px}
+#review-desk :is(input:not([type=checkbox]),textarea,select){width:100%;min-width:0;padding:9px;background:white;border:1px solid #c4d3d8;border-radius:8px;color:var(--ink);font:inherit}
+#review-desk label{display:block;font-size:13px;line-height:2}
+#review-desk input[type=checkbox]{margin-right:7px}
+#review-desk button{font-size:13px;cursor:pointer}
+#review-desk .rd-head button[aria-pressed=true]{background:var(--mint);color:var(--accent);font-weight:bold}
+#review-desk .rd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:8px 16px}
+#review-desk .rd-line{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#review-desk .rd-item{padding:12px 0;border-bottom:1px solid var(--line)}
+#review-desk .rd-item:last-child{border-bottom:0}
+#review-desk .rd-item b{flex:1 1 180px}
+#review-desk #rd-body{padding:0 22px 18px;overflow-wrap:anywhere}
+#review-desk .rd-badge{background:#e3f3ed;border-radius:6px;color:#185749;padding:4px 9px;font-size:12px}
+#review-desk .rd-risk{color:#a63320;background:#fff0e6}
+#review-desk .rd-box{max-height:210px;overflow:auto}
+#review-desk .rd-toolbar{display:flex;gap:8px;margin-top:12px;justify-content:end;flex-wrap:wrap}
+#review-desk #rd-error{padding:10px 22px;background:#ffede7;color:#992a13}
+#review-desk .rd-evidence{background:#f4f7fa;border-radius:9px;padding:12px;margin:10px 0}
+#review-desk a{color:var(--accent);text-decoration:underline}
+#review-desk .rd-item p{margin:4px 0}
+#review-desk [hidden]{display:none}
+@media(max-width:650px){#review-desk .rd-head,#review-desk #rd-body{padding:12px}#review-desk section{padding:12px}#review-desk .rd-head strong{flex-basis:72%}#review-desk .rd-line{gap:7px}.kb-page .page-top{flex-wrap:wrap}}

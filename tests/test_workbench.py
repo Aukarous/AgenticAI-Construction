@@ -66,7 +66,7 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         expect(page.locator('.hero [data-action="new"] .demo-mark')).to_have_count(0)
         expect(page.locator(".name-line .demo-mark")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.screenshot(path=tmp_path / "markers.png", full_page=True)
+        page.screenshot(timeout=30000, path=tmp_path / "markers.png", full_page=True)
         page.locator(".tile:has(.demo-mark)").click()
         expect(page.locator("#dtitle .demo-mark")).to_contain_text("未接入后端")
         expect(page.locator("#detail [data-start]")).to_have_count(0)
@@ -89,7 +89,7 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         expect(page.locator(".co-metrics b")).to_have_text(["5", "5", "2", "3"])
         expect(page.locator("#app .demo-mark")).to_have_count(0)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.screenshot(path=tmp_path / "overview.png")
+        page.screenshot(timeout=30000, path=tmp_path / "overview.png")
         page.locator('[data-ledger="rfis"]').click()
         expect(page.locator("#co-items .co-line")).to_have_count(3)
         page.locator("#co-generate").click()
@@ -100,7 +100,7 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         page.locator('#co-review button[value="approved"]').click()
         expect(page.locator(".co-report")).to_contain_text("已通过")
         expect(page.locator(".co-report")).to_contain_text("已核对 <b>依据</b>")
-        page.screenshot(path=tmp_path / "review.png")
+        page.screenshot(timeout=30000, path=tmp_path / "review.png")
         page.reload()
         expect(page.locator(".co-history")).to_contain_text("已通过")
         page.locator(".co-history").click()
@@ -188,7 +188,7 @@ def test_knowledge_workbench(site: str, width: int, tmp_path: Path) -> None:
         expect(page.locator(".kb-detail")).to_contain_text("已纳入检索")
         page.keyboard.press("Escape")
         expect(page.locator(".kb-file")).to_contain_text("在用")
-        page.screenshot(path=tmp_path / "library.png")
+        page.screenshot(timeout=30000, path=tmp_path / "library.png")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator('.nav [data-page="home"]').click()
         page.locator('[data-agent="0"]').first.click()
@@ -199,7 +199,7 @@ def test_knowledge_workbench(site: str, width: int, tmp_path: Path) -> None:
         search.locator('button[value="ask"]').click()
         expect(page.locator("#kb-hits .kb-answer")).to_contain_text("2.20")
         expect(page.locator("#kb-hits .kb-result")).to_contain_text("第 1 页")
-        page.screenshot(path=tmp_path / "search.png")
+        page.screenshot(timeout=30000, path=tmp_path / "search.png")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator('#kb-hits [data-k="link"]').click()
         page.locator("#kb-associate select").select_option("SJ-002")
@@ -275,7 +275,7 @@ def test_change_workbench(site: str, width: int, tmp_path: Path) -> None:
             }
         )
         expect(form.locator("#dc-import-note")).to_contain_text("已读取")
-        page.screenshot(path=tmp_path / "change-edit.png")
+        page.screenshot(timeout=30000, path=tmp_path / "change-edit.png")
         assert page.evaluate(
             "document.querySelector('#detail').scrollWidth<=document.querySelector('#detail').clientWidth"
         )
@@ -291,7 +291,7 @@ def test_change_workbench(site: str, width: int, tmp_path: Path) -> None:
         expect(page.locator("[data-result]")).to_have_count(6)
         expect(page.locator(".dc-assessment")).to_contain_text("1500.00")
         expect(page.locator("#detail .demo-mark")).to_have_count(0)
-        page.screenshot(path=tmp_path / "change-results.png")
+        page.screenshot(timeout=30000, path=tmp_path / "change-results.png")
         assert page.evaluate(
             "document.querySelector('#detail').scrollWidth<=document.querySelector('#detail').clientWidth"
         )
@@ -311,4 +311,104 @@ def test_change_workbench(site: str, width: int, tmp_path: Path) -> None:
         page.locator("[data-from-issue]").first.click()
         expect(form.locator("[name=zone]")).not_to_have_value("")
         assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_review_desk(site: str, width: int) -> None:
+    """从资料目录发起实际审查并检查证据、版本和账号提示。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_checks import sheet
+    from test_knowledge import META
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 900})
+        page.set_default_timeout(10000)
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        response = page.request.post(
+            site + "/api/v1/documents/upload",
+            multipart={
+                **META,
+                "file": {
+                    "name": "doors.xlsx",
+                    "mimeType": "application/octet-stream",
+                    "buffer": sheet(("D7", "门", "耐火等级", "TBD", "")),
+                },
+            },
+        )
+        assert response.ok, response.text()
+        page.goto(site)
+        page.locator('.nav [data-page="docs"]').click()
+        page.locator("[data-checks]").click()
+        desk = page.locator("#review-desk")
+        expect(desk.locator("[name=versions]")).to_have_count(1)
+        desk.locator("[name=versions]").check()
+        desk.locator('[name=rules][value="1"]').check()
+        desk.locator("#rd-launch button[type=submit]").click()
+        expect(desk.locator("#rd-list article")).to_have_count(1, timeout=15000)
+        desk.locator("#rd-list summary").first.click()
+        expect(desk.locator("#rd-list")).to_contain_text("D7")
+        assert desk.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        desk.locator("[data-r=rules]").click()
+        expect(desk.locator("form[data-form=rule]")).to_be_visible()
+        desk.locator("[data-r=access]").click()
+        expect(desk).to_contain_text("初始化")
+        assert not errors
+        browser.close()
+
+
+def test_review_login(site: str, tmp_path: Path) -> None:
+    """初始化后从登录、分级、成员创建到退出，验证浏览器会话与实际权限。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_checks import sheet
+    from test_knowledge import META
+
+    from app.governance.access import Member, add
+    from app.repository import Repository
+
+    db = Repository(Settings(tmp_path / "test.sqlite3", demo=True))
+    with db.transaction(write=True) as tx:
+        add(
+            tx,
+            Member(name="manager", password="test-fixture-password", role="admin"),
+            first=True,
+        )
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page()
+        page.set_default_timeout(14000)
+        page.goto(site)
+        desk = page.locator("#review-desk")
+        form = desk.locator('[data-form="login"]')
+        form.locator("[name=name]").fill("manager")
+        form.locator("[name=password]").fill("test-fixture-password")
+        with page.expect_navigation():
+            form.locator("button").click()
+        result = page.request.post(
+            site + "/api/v1/documents/upload",
+            multipart={
+                **META,
+                "file": {
+                    "name": "test.xlsx",
+                    "mimeType": "application/octet-stream",
+                    "buffer": sheet(("D1", "门", "耐火等级", "A", "")),
+                },
+            },
+        )
+        assert result.ok, result.text()
+        page.locator(".person").click()
+        expect(desk).to_contain_text("manager")
+        level = desk.locator('[data-form="level"]').first
+        level.locator("[name=reason]").fill("按测试资料目录核定")
+        level.locator("button").click()
+        expect(level).to_contain_text("内部")
+        expect(level).not_to_contain_text("待分级")
+        desk.locator("[data-r=approvals]").click()
+        expect(desk).to_contain_text("模型请求")
+        desk.locator("[data-r=access]").click()
+        with page.expect_navigation():
+            desk.locator("[data-r=logout]").click()
+        expect(desk.locator("[data-form=login]")).to_be_visible()
         browser.close()

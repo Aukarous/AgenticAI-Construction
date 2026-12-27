@@ -203,11 +203,15 @@ def test_import_and_model(tmp_path: Path) -> None:
     """测试表格、JSON 预览以及模型数值越界时的回退。"""
     config = Settings(
         tmp_path / "model.db",
+        internal_external=True,
         model_url="https://example.invalid",
         model_key="test",
         knowledge_ai=True,
     )
     with TestClient(create_app(config)) as c:
+        from authorization import accounts, approve
+
+        accounts(config, c)
         path = CHANGES + "/parse-inputs"
         assert (
             c.post(path, files={"file": ("data.json", json.dumps(DATA))}).json()["life_a"] == 25
@@ -231,5 +235,8 @@ def test_import_and_model(tmp_path: Path) -> None:
                 json={"choices": [{"message": {"content": "总价 99999999"}}]},
             )
             url = start(c, use_model=True)
+            model.assert_not_called()
+            approve(c)
+            c.post(url + "/summary").raise_for_status()
             assert not c.get(url).json()["assessment"]["narrative"]
             assert model.call_args.kwargs["json"]["model"] == "gpt-6-luna"

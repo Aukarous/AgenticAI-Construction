@@ -242,9 +242,15 @@ def test_excel_upload(client: TestClient) -> None:
 def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
     """模拟文本服务及超时，不发送台账、自由任务文字或真实凭据。"""
     settings = Settings(
-        tmp_path / "model.sqlite3", model_url="https://example.invalid", model_key="test"
+        tmp_path / "model.sqlite3",
+        internal_external=True,
+        model_url="https://example.invalid",
+        model_key="test",
     )
     with TestClient(create_app(settings)) as client, patch("app.llm.httpx.post") as send:
+        from authorization import accounts, approve
+
+        accounts(settings, client)
         client.post(BASE + "/import", json={"issues": [issue(description="机密资料")]})
         send.return_value = httpx.Response(
             200,
@@ -259,6 +265,9 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
                 ]
             },
         )
+        client.post(REPORTS, json=REQUEST)
+        send.assert_not_called()
+        approve(client)
         result = client.post(REPORTS, json={**REQUEST, "request": "整理内部纪要"}).json()[
             "result"
         ]
@@ -271,10 +280,14 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
             request=httpx.Request("POST", settings.model_url),
             json={"choices": [{"message": {"content": "逾期 99 项"}}]},
         )
+        client.post(REPORTS, json=REQUEST)
+        approve(client)
         mismatched = client.post(REPORTS, json=REQUEST).json()["result"]
         assert mismatched["wording"].startswith("本地模板")
         assert "99" not in mismatched["finding"]
         send.side_effect = httpx.TimeoutException("超时")
+        client.post(REPORTS, json=REQUEST)
+        approve(client)
         fallback = client.post(REPORTS, json=REQUEST).json()["result"]
         assert fallback["wording"].startswith("本地模板")
         assert fallback["statistics"] == result["statistics"]

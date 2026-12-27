@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from app.agents.registry import SPECIALISTS
 from app.changes.repository import events
 from app.changes.schemas import (
+    Assessment,
     Change,
     ChangeError,
     Decision,
@@ -107,6 +108,34 @@ def change_router(service: ChangeService) -> APIRouter:
         run = store.start(change_id, options)
         tasks.add_task(service.process, run.id)
         return run
+
+    @router.post("/runs/{run_id}/summary")
+    def resume_summary(run_id: str) -> Assessment:
+        """按未签署的分析快照重试摘要，不能改变风险计算和复核分流。"""
+        from app.changes.repository import log
+        from app.governance.gate import bind
+
+        run = store.run(run_id)
+        if (
+            not run.assessment
+            or run.status not in {"ready", "pending"}
+            or not run.context.use_model
+        ):
+            raise ChangeError("仅可继续待复核批次的模型整理", 409)
+        bind(
+            "设计变更",
+            [doc.version_id for doc in run.context.documents],
+            run.context.model_dump_json(exclude={"as_of"}),
+        )
+        updated = service.summarize(run.assessment)
+        with store.project.transaction(write=True) as db:
+            if not db.execute(
+                "UPDATE workflow_runs SET assessment=? WHERE id=? AND status=?",
+                (updated.model_dump_json(), run_id, run.status),
+            ).rowcount:
+                raise ChangeError("申请已被处理", 409)
+            log(db, run_id, "summary", "模型整理", updated.wording)
+        return updated
 
     @router.get("/runs/{run_id}")
     @router.get("/runs/{run_id}/report")

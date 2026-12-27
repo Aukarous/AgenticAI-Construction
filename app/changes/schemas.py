@@ -120,6 +120,7 @@ class Context(Record):
     use_model: bool
     issues: list[Issue]
     documents: list[Source]
+    checks: list[str] = Field(default_factory=list)
 
 
 class Finding(Record):

@@ -19,22 +19,35 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
     """
     if not settings.summary_ai or not settings.model_url or not settings.model_key:
         return facts, "本地模板"
+    from app.governance.gate import outbound
+    from app.knowledge.schemas import LibraryError
+
     try:
-        response = httpx.post(
-            settings.model_url,
-            headers={"Authorization": f"Bearer {settings.model_key}"},
-            json={
-                "model": settings.text_model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "用简短中文润色协调周报导语，保持全部阿拉伯数字、顺序和含义，不推测原因、责任或处置方式。",
-                    },
-                    {"role": "user", "content": facts},
-                ],
-            },
-            timeout=12,
-        )
+        from app.governance.gate import bind
+
+        bind("周报汇总", [])
+        with outbound(settings, "周报汇总", settings.text_model, facts) as route:
+            if route == "private":
+                from dataclasses import replace
+
+                settings = replace(
+                    settings, model_url=settings.private_url, model_key=settings.private_key
+                )
+            response = httpx.post(
+                settings.model_url,
+                headers={"Authorization": f"Bearer {settings.model_key}"},
+                json={
+                    "model": settings.text_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "用简短中文润色协调周报导语，保持全部阿拉伯数字、顺序和含义，不推测原因、责任或处置方式。",
+                        },
+                        {"role": "user", "content": facts},
+                    ],
+                },
+                timeout=12,
+            )
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
         # 数字被改写、省略或增加时直接回退，避免与结构化统计矛盾。
@@ -44,7 +57,7 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
             and re.findall(r"\d+", content) == re.findall(r"\d+", facts)
         ):
             return content.strip(), settings.text_model
-    except (httpx.HTTPError, ValueError, LookupError, TypeError):
+    except (LibraryError, httpx.HTTPError, ValueError, LookupError, TypeError):
         # 网络和响应异常均不记录消息体，避免凭据或模型返回内容进入日志。
         pass
     return facts, "本地模板（模型未返回可用结果）"

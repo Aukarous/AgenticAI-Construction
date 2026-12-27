@@ -55,16 +55,12 @@ def parse_spaces(data: bytes, *, extracted: bool) -> list[Fragment]:
             if not source.startswith("ISO-10303-21;") or "END-ISO-10303-21;" not in source:
                 raise LibraryError("请提交有效的 IFC STEP 文件")
             model = ifcopenshell.file.from_string(source)
-            spaces = [
-                Space(
-                    ifc_id=s.GlobalId,
-                    name=s.Name or s.LongName,
-                    long_name=s.LongName if s.Name else None,
-                    type=s.ObjectType,
-                    storey=_storey(s),
-                )
-                for s in model.by_type("IfcSpace")
-            ]
+            from app.tools.properties import components
+
+            parts = components(model, _storey)
+            if len({p.ifc_id for p in parts}) != len(parts):
+                raise LibraryError("模型 GlobalId 重复")
+            return parts
     except ImportError as exc:
         raise LibraryError("缺少 IFC 解析器，可上传预提取的空间清单", 503) from exc
     except (
