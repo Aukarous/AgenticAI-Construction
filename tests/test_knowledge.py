@@ -283,6 +283,14 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         )
         result = session.post(KB + "/ask", json={"query": "车库", "use_model": True}).json()
         assert result["method"] == "gpt-6-luna"
+        send.return_value = response(
+            {"choices": [{"message": {"content": "车库净高为 2.20 毫米 [1]"}}]}
+        )
+        assert (
+            session.post(KB + "/ask", json={"query": "车库", "use_model": True})
+            .json()["method"]
+            .startswith("原文摘录")
+        )
         send.return_value = response({"choices": [{"message": {"content": "错误 99 米 [5]"}}]})
         assert (
             session.post(KB + "/ask", json={"query": "车库", "use_model": True})
@@ -295,6 +303,11 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         scanned = upload(session, pdf(""), code="scan", vision="true").json()
         assert not scanned["ready"] and scanned["status"] == "Draft"
         assert send.call_args.kwargs["json"]["model"] == "gpt-6.1-terra"
+        scan_path = f"{VERSIONS}/{scanned['id']}"
+        part_id = session.get(scan_path + "/chunks").json()[0]["id"]
+        retried = session.post(scan_path + f"/chunks/{part_id}/recognize")
+        assert retried.status_code == 200 and retried.json()["status"] == "Draft"
+        assert session.get(scan_path + "/chunks").json()[0]["extraction"] == "gpt-6.1-terra"
         send.return_value = response({"data": [{"index": 0, "embedding": [1, 0]}]})
         assert session.post(KB + "/reindex?vectors=true").json()["vectors"] == 1
         assert (
@@ -303,3 +316,88 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
             ]["code"]
             == "A-100"
         )
+
+
+def test_system_model_key_keeps_summary_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """系统密钥只发往官方地址，零散自定义配置不能混用系统密钥。"""
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-openai-key")
+    monkeypatch.delenv("COORDINATION_MODEL_URL", raising=False)
+    monkeypatch.delenv("COORDINATION_MODEL_KEY", raising=False)
+    monkeypatch.delenv("KNOWLEDGE_AI", raising=False)
+    settings = Settings.from_env()
+    assert settings.model_available and not settings.summary_ai
+    assert settings.openai_native
+    assert settings.model_url == "https://api.openai.com/v1/chat/completions"
+    monkeypatch.setenv("COORDINATION_MODEL_URL", "https://example.invalid")
+    settings = Settings.from_env()
+    assert (
+        settings.model_key == "" and not settings.model_available and not settings.openai_native
+    )
+
+
+def test_official_client_uses_fixed_openai_address(tmp_path: Path) -> None:
+    """官方客户端固定连接地址，测试不访问外部服务。"""
+    config = Settings(
+        tmp_path / "official.sqlite3",
+        knowledge_ai=True,
+        model_url="https://api.openai.com/v1/chat/completions",
+        model_key="test-key",
+        openai_native=True,
+    )
+    with TestClient(create_app(config)) as session, patch("app.knowledge.models.OpenAI") as sdk:
+        mocked = sdk.return_value.__enter__.return_value
+        mocked.chat.completions.create.return_value.choices[0].message.content = "OK"
+        result = session.post(BASE + "/models/text/test")
+        assert result.status_code == 200 and result.json()["success"]
+        assert sdk.call_args.kwargs["base_url"] == "https://api.openai.com/v1"
+        assert mocked.chat.completions.create.call_args.kwargs["model"] == "gpt-6-luna"
+
+
+def test_human_edit_requires_reapproval(client: TestClient) -> None:
+    """人工核对会使原版本立即退出可检索范围，重新批准后使用修正文本。"""
+    version = upload(client, pdf("车库净高为 2.20 米")).json()
+    path = f"{VERSIONS}/{version['id']}"
+    piece = client.get(path + "/chunks").json()[0]
+    changed = client.patch(path + f"/chunks/{piece['id']}", json={"text": "车库净高为 2.30 米"})
+    assert changed.status_code == 200
+    assert changed.json()["status"] == "Draft" and not changed.json()["current"]
+    assert client.post(KB + "/search", json={"query": "车库净高"}).json() == []
+    meta = {k: v for k, v in META.items() if k != "code"}
+    assert client.patch(path, json=meta).json()["current"]
+    hits = client.post(KB + "/search", json={"query": "车库净高"}).json()
+    assert "2.30" in hits[0]["excerpt"]
+
+
+def test_local_vectors_and_invalidated_version(tmp_path: Path) -> None:
+    """用本地真实模型和 Qdrant 验证语义命中及失效版本隔离。"""
+    from app.knowledge.local_embedding import MODEL_HOME
+    from app.knowledge.vectorstore import _close_clients
+
+    if not (MODEL_HOME / "model.onnx").is_file():
+        pytest.skip("未下载可选的本地模型")
+    config = Settings(tmp_path / "local.sqlite3", local_embedding=True)
+    with TestClient(create_app(config)) as session:
+        first = upload(session, pdf("地库底板渗漏，安排防水班组注浆堵缝。")).json()
+        result = session.post(KB + "/reindex?vectors=true")
+        assert result.status_code == 200, result.text
+        result = session.post(
+            KB + "/search", json={"query": "地下室漏水如何处理", "mode": "vector"}
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()[0]["version_id"] == first["id"]
+    _close_clients()
+    with TestClient(create_app(config)) as session:
+        # 重新打开本地数据库后，索引仍可查询，无需重新向量化。
+        result = session.post(
+            KB + "/search", json={"query": "地下室漏水如何处理", "mode": "vector"}
+        )
+        assert result.status_code == 200, result.text
+        assert result.json()[0]["version_id"] == first["id"]
+        path = f"{VERSIONS}/{first['id']}"
+        changed = {k: v for k, v in META.items() if k != "code"}
+        changed["status"] = "Archived"
+        assert session.patch(path, json=changed).status_code == 200
+        # 向量清理可能尚未执行，SQLite 仍必须阻止历史版本进入结果。
+        result = session.post(KB + "/search", json={"query": "地下室漏水", "mode": "vector"})
+        assert result.status_code == 409 or result.json() == []
+    _close_clients()

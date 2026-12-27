@@ -25,6 +25,10 @@ class Settings:
     embedding_url: str = ""
     embedding_model: str = ""
     embedding_key: str = field(default="", repr=False)
+    summary_ai: bool = True
+    local_embedding: bool = False
+    openai_native: bool = False
+    qdrant_collection: str = "engineering_knowledge_v1"
 
     @property
     def model_available(self) -> bool:
@@ -34,21 +38,40 @@ class Settings:
     @property
     def embeddings_available(self) -> bool:
         """只有显式指定服务和模型才向量化原文。"""
+        if self.local_embedding:
+            from app.knowledge.local_embedding import MODEL_HOME
+
+            return (MODEL_HOME / "model.onnx").is_file() and (
+                MODEL_HOME / "tokenizer.json"
+            ).is_file()
         return bool(self.embedding_url and self.embedding_key and self.embedding_model)
 
     @classmethod
     def from_env(cls) -> "Settings":
         """模型服务必须同时配置地址和凭据，缺省只在本机起草。"""
         path = os.getenv("COORDINATION_DB")
+        custom_url = os.getenv("COORDINATION_MODEL_URL", "")
+        custom_key = os.getenv("COORDINATION_MODEL_KEY", "")
+        openai_key = os.getenv("OPENAI_API_KEY", "")
+        custom_requested = bool(custom_url or custom_key)
+        model_url = (
+            custom_url if custom_requested else "https://api.openai.com/v1/chat/completions"
+        )
+        model_key = custom_key if custom_requested else openai_key
+        ai_env = os.getenv("KNOWLEDGE_AI")
         return cls(
             database=Path(path) if path else ROOT / "data" / "demo.sqlite3",
             demo=not path,
-            model_url=os.getenv("COORDINATION_MODEL_URL", ""),
-            model_key=os.getenv("COORDINATION_MODEL_KEY", ""),
-            knowledge_ai=os.getenv("KNOWLEDGE_AI") == "1",
+            model_url=model_url,
+            model_key=model_key,
+            knowledge_ai=ai_env == "1" if ai_env is not None else bool(model_key),
             embedding_url=os.getenv("KNOWLEDGE_EMBEDDING_URL", ""),
             embedding_model=os.getenv("KNOWLEDGE_EMBEDDING_MODEL", ""),
             embedding_key=os.getenv("KNOWLEDGE_EMBEDDING_KEY", ""),
+            summary_ai=custom_requested,
+            local_embedding=os.getenv("KNOWLEDGE_LOCAL_EMBEDDING", "1") == "1",
+            openai_native=not custom_requested,
+            qdrant_collection=os.getenv("QDRANT_COLLECTION", "engineering_knowledge_v1"),
         )
 
 

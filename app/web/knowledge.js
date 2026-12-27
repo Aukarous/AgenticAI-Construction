@@ -10,7 +10,7 @@
  *   status:string,topic:string,excerpt:string,excerpt_start:number,score:number,page:?number,ifc_id:?string,
  *   storey:?string,discipline:string,source:string}} Evidence
  * @typedef {{documents:number,ready:number,chunks:number,review:number,
- *   model_available:boolean,embeddings_available:boolean}} Overview
+ *   model_available:boolean,embeddings_available:boolean,embedding_mode:string,pending_vectors:number}} Overview
  * @typedef {{issue_id:string,description:string,status:string}} Problem
  */
 (() => {
@@ -21,6 +21,8 @@
   const formats = {pdf:'PDF',ifc:'IFC',json:'空间清单'};
   /** @type {Version[]} */
   let documents = [];
+  /** @type {Piece[]} */
+  let visibleParts = [];
   /** @type {Overview} */
   let overview;
   let view = 'files';
@@ -129,6 +131,8 @@
         <section class="panel kb-panel"><div class="kb-line kb-bar">
           <div class="tabs"><button data-k="files" aria-pressed="${view==='files'}">资料目录</button>
           <button data-k="search" aria-pressed="${view==='search'}">资料检索</button></div>
+          <button class="kb-link" data-k="models">模型管理</button>
+          <span class="kb-hint">语义索引待同步 ${stats.pending_vectors||0} 份资料</span>
           <button class="kb-link" data-k="reindex">重建索引</button>
           ${stats.embeddings_available?'<button class="kb-link" data-k="vectors">生成语义索引</button>':''}</div>
           ${view==='files'?`<form id="kb-filter" class="kb-line kb-controls">
@@ -140,7 +144,9 @@
             <button class="btn primary" type="submit">检索</button><button class="btn" type="submit" value="ask">依据问答</button></div>
             <div class="kb-line kb-controls">${filters}
             <select name="status" aria-label="检索状态"><option value="">全部可用状态</option>${options({Approved:'已批准','For Coordination':'协调用'})}</select>
-            <select name="mode" aria-label="检索方法">${options(stats.embeddings_available ? {...methods,semantic:'语义混合（发送查询）'}:methods)}</select>
+            <select name="mode" aria-label="检索方法">${options(stats.embeddings_available ?
+              {...methods,vector:stats.embedding_mode==='local'?'本地语义检索':'语义检索（发送查询）',
+                semantic:stats.embedding_mode==='local'?'本地语义混合':'语义混合（发送查询）'}:methods)}</select>
             <label>返回 <input name="top_k" type="number" value="5" min="1" max="30"> 条</label>
             ${stats.model_available?'<label><input type="checkbox" name="use_model"> 将问题与摘录发送给模型整理</label>':''}</div></form>
             <p class="kb-hint">仅检索当前在用且通过资料检查的版本。默认在本机处理，回答附带原文位置。
@@ -246,6 +252,7 @@
     /** @type {[Version,Piece[]]} */
     const [file,parts]=await Promise.all([api('/document-versions/'+id+'/readiness'),
       api('/document-versions/'+id+'/chunks?limit=15&offset='+offset)]);
+    visibleParts=parts;
     show(file.filename,`<section class="kb-detail">
       <div class="kb-line">${badge(file)}<strong>${safe(file.code)} · ${safe(file.revision||'未填版本')}</strong>
       ${original(id,null,file.kind==='pdf'?'查看 PDF':'下载原件')}</div>
@@ -262,10 +269,47 @@
       ${parts.map(part=>`<article class="kb-result"><strong>${locator(part)} · ${safe(part.topic)}</strong>
         <small>${safe(part.extraction)}</small><p>${safe(part.text || '未提取到可用文本')}</p>
         <div class="kb-line">${part.page?original(id,part.page,'查看原页'):''}
+        <button class="kb-link" data-k="edit-text" data-id="${part.id}" data-version="${id}">核对文字</button>
+        ${overview?.model_available && part.page && (!part.text.trim() || part.extraction.includes('gpt-6.1-terra'))?
+          `<button class="kb-link" data-k="recognize-page" data-id="${part.id}" data-version="${id}">识别本页</button>`:''}
         ${file.current?`<button class="kb-link" data-k="link" data-id="${part.id}">关联问题</button>`:''}</div></article>`).join('')}
       <div class="kb-line">${offset?`<button class="btn" data-k="detail" data-id="${id}" data-skip="${offset-15}">上一组</button>`:''}
       ${offset+15<file.chunk_count?`<button class="btn" data-k="detail" data-id="${id}" data-skip="${offset+15}">下一组</button>`:''}</div>
       </section>`);
+  }
+
+  /** @param {number} version @param {number} chunk @return {void} */
+  function editText(version,chunk) {
+    const part=visibleParts.find(item=>item.id===chunk);
+    if (!part) return;
+    show('核对识别文字',`<form class="kb-form"><p>保存后版本转为草稿，需要重新核验发布。</p>
+      <div class="kb-compare">${part.page?`<div><b>原始页面</b>
+        <iframe title="原始 PDF 第 ${part.page} 页" src="/api/v1/document-versions/${version}/preview#page=${part.page}"></iframe></div>`:''}
+      <label>识别文字<textarea name="text" rows="16" maxlength="150000" required>${safe(part.text)}</textarea></label></div>
+      <p role="alert" class="error"></p><div class="bottom"><button class="btn primary">保存核对结果</button></div></form>`);
+    const form=content.querySelector('form');
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      try {
+        await api('/document-versions/'+version+'/chunks/'+chunk,'PATCH',{text:form.elements.text.value});
+        await detail(version);
+        await paint();
+      } catch(error) {form.querySelector('.error').textContent=error.message;}
+    };
+  }
+
+  /** @return {Promise<void>} */
+  async function modelDialog() {
+    const status=await api('/models/status');
+    show('模型管理',`<div class="kb-form">
+      <p>文本模型 · ${safe(status.text.name)} · ${status.text.configured?'已配置':'未配置'}
+        <button class="kb-link" data-k="test-text">测试</button></p>
+      <p>图文模型 · ${safe(status.vision.name)} · ${status.vision.configured?'已配置':'未配置'}
+        <button class="kb-link" data-k="test-vision">测试</button></p>
+      <p>向量模型 · ${safe(status.embedding.name)} · ${status.embedding.configured?'已下载':'未下载'}
+        <button class="kb-link" data-k="test-embedding">测试</button></p>
+      <p>向量数据库 · Qdrant 本地模式 · ${status.qdrant.configured?'已启用':'未启用'}</p>
+      <p>文本和图文模型测试会发送虚构样例并可能产生费用。</p></div>`);
   }
 
   /** @param {number} chunk @param {number} offset @return {Promise<void>} */
@@ -354,6 +398,21 @@
     } else if (action==='new') upload();
     else if (action==='detail') await detail(id,Number(button.dataset.skip||0));
     else if (action==='versions') await versions(id);
+    else if (action==='models') await modelDialog();
+    else if (action==='edit-text') editText(Number(button.dataset.version),id);
+    else if (action==='recognize-page') {
+      if (!confirm('将这一扫描页发送给图文模型识别，可能产生费用，继续？')) return;
+      button.textContent='识别中…';
+      await api('/document-versions/'+Number(button.dataset.version)+'/chunks/'+id+'/recognize','POST');
+      await detail(Number(button.dataset.version));
+      await paint();
+    }
+    else if (action==='test-text'||action==='test-vision'||action==='test-embedding') {
+      const kind=action.substring(5);
+      if (kind!=='embedding'&&!confirm('发送虚构样例测试模型，可能产生 API 费用，继续？')) return;
+      const result=await api('/models/'+kind+'/test','POST');
+      toast(result.success?'模型测试通过':'模型未返回结果');
+    }
     else if (action==='version'||action==='edit') {
       upload(await api('/document-versions/'+id+'/readiness'),action==='edit');
     } else if (action==='link') await linkDialog(id,Number(button.dataset.offset||0));
@@ -364,7 +423,9 @@
       await detail(id);
       await paint();
     } else if (action==='reindex'||action==='vectors') {
-      if (action==='vectors'&&!confirm('将全部在用片段内容发送给配置的向量服务，继续生成语义索引？')) return;
+      if (action==='vectors'&&!confirm(overview?.embedding_mode==='local'?
+        '将在本机为在用资料重新生成语义索引，继续？':
+        '将向配置的向量服务发送在用资料，继续？')) return;
       const data=await api('/knowledge/reindex?vectors='+(action==='vectors'),'POST');
       toast('已重建 '+data.chunks+' 个片段的索引'+(data.vectors?'，生成 '+data.vectors+' 个向量':''));
       await paint();

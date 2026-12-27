@@ -12,6 +12,7 @@ from app.knowledge.schemas import (
     Answer,
     Chunk,
     Citation,
+    EditFragment,
     Fragment,
     Hit,
     LibraryError,
@@ -109,6 +110,16 @@ def knowledge_router(repository: Repository) -> APIRouter:
         with repository.transaction() as db:
             store.get_version(db, version_id)
             return store.chunks(db, version_id, offset, limit)
+
+    @router.patch("/document-versions/{version_id}/chunks/{chunk_id}")
+    def edit_fragment(version_id: int, chunk_id: int, edit: EditFragment) -> Version:
+        """人工核对片段后转为草稿，须重新发布。"""
+        return service.edit_fragment(version_id, chunk_id, edit.text)
+
+    @router.post("/document-versions/{version_id}/chunks/{chunk_id}/recognize")
+    def recognize_fragment(version_id: int, chunk_id: int) -> Version:
+        """用户单独重试一个扫描页，保留其他页的核对内容。"""
+        return service.recognize_fragment(version_id, chunk_id)
 
     @router.get("/document-versions/{version_id}/preview")
     def preview(version_id: int) -> FileResponse:

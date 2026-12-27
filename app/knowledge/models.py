@@ -5,9 +5,31 @@ import math
 import re
 
 import httpx
+from openai import OpenAI, OpenAIError
 
 from app.core import Settings
 from app.knowledge.schemas import Answer, Hit, LibraryError, Question
+
+_MEASURE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(mm|cm|km|m²|m³|m|毫米|厘米|千米|平方米|立方米|米|万元|元|%)",
+    re.IGNORECASE,
+)
+_UNITS = {
+    "毫米": "mm",
+    "厘米": "cm",
+    "千米": "km",
+    "平方米": "m²",
+    "立方米": "m³",
+    "米": "m",
+}
+
+
+def _measurements(text: str) -> set[tuple[str, str]]:
+    """提取数字及明确单位，单位不一致时不把数字误判为有效引用。"""
+    return {
+        (number, _UNITS.get(unit.lower(), unit.lower()))
+        for number, unit in _MEASURE.findall(text)
+    }
 
 
 def _post(url: str, key: str, payload: dict[str, object]) -> dict[str, object]:
@@ -29,11 +51,31 @@ def chat(settings: Settings, system: str, content: str | list[dict[str, object]]
     """分别选择图文识别或文字整理模型。"""
     if not settings.model_available:
         raise LibraryError("尚未启用知识库模型服务", 409)
+    selected_model = settings.text_model if isinstance(content, str) else settings.vision_model
+    if settings.openai_native:
+        try:
+            # 固定官方地址，避免环境中的自定义地址接收系统 OpenAI 密钥。
+            with OpenAI(
+                api_key=settings.model_key, base_url="https://api.openai.com/v1", timeout=25
+            ) as client:
+                result = client.chat.completions.create(
+                    model=selected_model,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": content},
+                    ],
+                )
+            output = result.choices[0].message.content
+            if isinstance(output, str):
+                return output.strip()
+        except (OpenAIError, IndexError, TypeError, ValueError):
+            pass
+        raise LibraryError("模型服务不可用，请检查服务配置", 502)
     body = _post(
         settings.model_url,
         settings.model_key,
         {
-            "model": settings.text_model if isinstance(content, str) else settings.vision_model,
+            "model": selected_model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": content},
@@ -76,6 +118,7 @@ def answer(settings: Settings, question: Question, hits: list[Hit]) -> Answer:
             )
             refs = re.findall(r"\[(\d{1,4})\]", text)
             numbers = re.findall(r"\d+(?:\.\d+)?", re.sub(r"\[\d+\]", "", text))
+            units = _measurements(text)
             if (
                 refs
                 and len(text) <= 3000
@@ -86,6 +129,9 @@ def answer(settings: Settings, question: Question, hits: list[Hit]) -> Answer:
                         for i in refs
                     )
                     for n in numbers
+                )
+                and units.issubset(
+                    set().union(*(_measurements(hits[int(i) - 1].excerpt) for i in refs))
                 )
             ):
                 return Answer(answer=text, citations=hits, method=settings.text_model)

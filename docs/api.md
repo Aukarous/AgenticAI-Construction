@@ -69,9 +69,11 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 | PATCH | `/document-versions/{version_id}` | 200 | 发送完整元数据，`date` 必填，已登记的非空 `revision` 须原样保留 |
 | POST | `/document-versions/{version_id}/parse` | 200 | 重新解析原件。查询参数 `vision` 默认关闭 |
 | GET | `/document-versions/{version_id}/chunks` | 200 | 读取片段，查询参数 `offset` 默认 0，`limit` 默认 50，范围 1 至 200 |
+| PATCH | `/document-versions/{version_id}/chunks/{chunk_id}` | 200 | 提交人工核对文字，资料转为草稿并重新核验 |
+| POST | `/document-versions/{version_id}/chunks/{chunk_id}/recognize` | 200 | 只识别指定扫描页，识别期间版本变化时拒绝覆盖 |
 | GET | `/document-versions/{version_id}/preview` | 200 | 内联预览 PDF，下载 IFC 或 JSON 原件 |
 | GET | `/knowledge/statistics` | 200 | 返回资料、版本、片段数量和模型配置状态 |
-| POST | `/knowledge/reindex` | 200 | 重建本地全文索引。查询参数 `vectors=true` 另行请求已配置的向量服务 |
+| POST | `/knowledge/reindex` | 200 | 重建本地全文索引。查询参数 `vectors=true` 同时重建已配置的语义索引 |
 | POST | `/knowledge/search` | 200 | 返回命中数组，各项包含 `chunk_id`、`excerpt`、`excerpt_start`、来源和排序分数 |
 | POST | `/knowledge/ask` | 200 | 返回 `answer`、`citations`、`method`。问答可额外传入 `use_model`，默认关闭 |
 | GET | `/issues/{issue_id}/documents` | 200 | 返回已关联片段，包含尚未解除的失效关联 |
@@ -86,7 +88,9 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 {"query":"车库净高","top_k":5,"mode":"keyword"}
 ```
 
-`top_k` 可取 1 至 30。检索模式支持 `keyword`、`tfidf`、`hybrid` 和 `semantic`。可按 `discipline`、`status_in`、`kind`、`document_id` 筛选。使用外部模型前请确认[模型配置和数据发送范围](../README.MD#模型与测试)。
+`top_k` 可取 1 至 30。检索模式支持 `keyword`、`tfidf`、`hybrid`、`vector` 和 `semantic`。后两种分别为语义检索和语义混合检索。可按 `discipline`、`status_in`、`kind`、`document_id` 筛选。使用外部模型前请确认[模型配置和数据发送范围](../README.MD#模型与测试)。
+
+模型管理提供 `GET /models/status`、`GET /models/qdrant/status`，以及 `POST /models/text/test`、`POST /models/vision/test`、`POST /models/embedding/test`。远程模型测试使用虚构样例，可能产生费用。
 
 ## 变更与复核
 

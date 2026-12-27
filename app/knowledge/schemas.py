@@ -72,6 +72,12 @@ class Chunk(Fragment):
     version_id: int
 
 
+class EditFragment(Contract):
+    """人工修改识别文字后，需要重新进行资料核验。"""
+
+    text: str = Field(min_length=1, max_length=150000)
+
+
 class Evidence(Contract):
     """摘录连同来源一起返回，便于定位原件和审计历史报告。"""
 
@@ -125,7 +131,7 @@ class Search(Contract):
     status_in: list[Status] | None = None
     kind: Kind | None = None
     document_id: int | None = Field(default=None, gt=0)
-    mode: Literal["keyword", "tfidf", "hybrid", "semantic"] = "keyword"
+    mode: Literal["keyword", "tfidf", "hybrid", "semantic", "vector"] = "keyword"
 
 
 class Question(Search):
@@ -152,6 +158,8 @@ class Overview(Contract):
     chunks: int
     model_available: bool
     embeddings_available: bool
+    embedding_mode: Literal["local", "remote", "disabled"] = "disabled"
+    pending_vectors: int = 0
 
 
 class LibraryError(Exception):

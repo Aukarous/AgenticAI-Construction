@@ -50,7 +50,11 @@ def _merge(*scores: dict[int, float]) -> dict[int, float]:
 
 
 def search(
-    db: sqlite3.Connection, request: Search, vector: list[float] | None = None, model: str = ""
+    db: sqlite3.Connection,
+    request: Search,
+    vector: list[float] | None = None,
+    model: str = "",
+    semantic_hits: dict[int, tuple[float, int]] | None = None,
 ) -> list[Hit]:
     """先限定来源与当前状态，再排序。用户输入只作为绑定参数。"""
     terms = list(dict.fromkeys(words(request.query, expand=True)))[:64]
@@ -69,7 +73,7 @@ def search(
         args.append(json.dumps(request.status_in))
     condition = " AND ".join(filters)
     lexical: dict[int, float] = {}
-    if terms and request.mode != "tfidf":
+    if terms and request.mode not in {"tfidf", "vector"}:
         expression = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
         ranked = db.execute(
             f"""SELECT u.id,-bm25(knowledge_fts) AS score
@@ -85,18 +89,28 @@ def search(
         ).fetchall()
         offline = _tfidf(docs, terms)
         scores = offline if request.mode == "tfidf" else _merge(lexical, offline)
-    elif request.mode == "semantic":
-        if vector is None:
-            raise LibraryError("请先启用向量模型", 409)
-        docs = db.execute(
-            f"""SELECT u.id,u.embedding FROM usable_chunks u
-              WHERE {condition} AND u.embedding_model=? AND u.embedding IS NOT NULL""",
-            (*args, model),
-        )
-        semantic = {r["id"]: _cosine(vector, json.loads(r["embedding"])) for r in docs}
+    elif request.mode in {"semantic", "vector"}:
+        if semantic_hits is not None:
+            allowed = {
+                row["id"]
+                for row in db.execute(
+                    f"SELECT u.id FROM usable_chunks u WHERE {condition}", args
+                )
+            }
+            semantic = {i: item[0] for i, item in semantic_hits.items() if i in allowed}
+        else:
+            if vector is None:
+                raise LibraryError("请先启用向量模型", 409)
+            docs = db.execute(
+                f"""SELECT u.id,u.embedding FROM usable_chunks u
+                  WHERE {condition} AND u.embedding_model=? AND u.embedding IS NOT NULL""",
+                (*args, model),
+            )
+            semantic = {r["id"]: _cosine(vector, json.loads(r["embedding"])) for r in docs}
         if not semantic:
             raise LibraryError("该范围暂无语义索引，请先生成向量或切换本地检索", 409)
-        scores = _merge(lexical, {i: s for i, s in semantic.items() if s > 0})
+        semantic = {i: s for i, s in semantic.items() if s > 0}
+        scores = semantic if request.mode == "vector" else _merge(lexical, semantic)
     best = sorted(scores, key=lambda i: (-scores[i], i))[: request.top_k]
     rows = db.execute(
         "SELECT * FROM usable_chunks WHERE id IN (SELECT value FROM json_each(?))",
@@ -104,5 +118,13 @@ def search(
     )
     records = {r["id"]: r for r in rows}
     return [
-        Hit(**evidence(records[key], terms).model_dump(), score=scores[key]) for key in best
+        Hit(
+            **evidence(
+                records[key],
+                terms,
+                start=semantic_hits[key][1] if semantic_hits and key in semantic_hits else 0,
+            ).model_dump(),
+            score=scores[key],
+        )
+        for key in best
     ]

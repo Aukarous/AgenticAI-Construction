@@ -17,7 +17,7 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
     Returns:
         周报导语及实际生成方式。
     """
-    if not settings.model_url or not settings.model_key:
+    if not settings.summary_ai or not settings.model_url or not settings.model_key:
         return facts, "本地模板"
     try:
         response = httpx.post(

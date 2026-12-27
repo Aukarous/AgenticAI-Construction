@@ -140,13 +140,15 @@ JSON 顶层为对象，支持 `issues` 和 `rfis` 两个数组。Excel 使用同
 
 ### 模型与测试
 
-默认由本地模板起草，性能跟踪关闭。所有外部服务默认关闭。请仅在允许发送相应项目资料时配置以下选项。
+默认由本地模板起草，性能跟踪关闭。配置系统 `OPENAI_API_KEY` 后，模型问答和扫描识别仅在工作台明确选择时发送资料。模型测试按钮使用虚构样例，可能产生费用。
 
 - 变更审查默认在本机计算。启用知识库模型后，还须在该批次勾选模型整理，才会向 `gpt-6-luna` 提交专业结论及建议，其中可能含报价、供应商和方案描述。模型输出单独展示，新增数字或调用异常时保留本地摘要。分流与复核均独立于模型。
 
 - 周报导语使用 `COORDINATION_MODEL_URL`（兼容 Chat Completions 的完整请求地址）和 `COORDINATION_MODEL_KEY`。`gpt-6-luna` 仅接收汇总数字，超时或数字不符时使用本地模板。
-- 额外设置 `KNOWLEDGE_AI=1` 后，勾选模型问答才会向 `gpt-6-luna` 发送问题与命中摘录。选择扫描识别才向 `gpt-6.1-terra` 发送无文本页图像，每次最多 10 页。识别结果先存为草稿，核验后再使用。
-- 语义检索独立配置 `KNOWLEDGE_EMBEDDING_URL`、`KNOWLEDGE_EMBEDDING_KEY` 和 `KNOWLEDGE_EMBEDDING_MODEL`。确认「生成语义索引」后，向兼容 Embeddings 的端点提交在用片段各自前 4,000 个字符。选择语义混合检索时发送查询并融合向量和关键词排名。资料变更后需重新生成向量。
+- 勾选模型问答才会向 `gpt-6-luna` 发送问题与命中摘录。选择扫描识别才向 `gpt-6.1-terra` 发送无文本页图像，每次最多 10 页。识别结果先存为草稿，可通过「核对文字」修改，核验后再使用。设置 `KNOWLEDGE_AI=0` 可关闭知识库模型调用。
+- 语义检索使用本地 BGE 模型和 Qdrant Python 本地模式，资料和查询不需要发送到向量服务。首次使用可运行 `uv run python -m scripts.download_embedding` 下载并校验权重。资料发布、修改、归档后会自动重试索引同步。检索时还会检查 SQLite 中的当前有效版本。
+- Qdrant 索引位于数据库同级的 `vectors/<数据库文件名>/`。本地模式只允许一个进程打开同一索引，服务应以单进程运行。停止服务后，备份 SQLite、同级原件和向量索引目录，向量索引也可根据当前资料重建。设置 `KNOWLEDGE_LOCAL_EMBEDDING=0` 可关闭本地模型。
+- 若关闭本地模型，仍可使用原有 `KNOWLEDGE_EMBEDDING_URL`、`KNOWLEDGE_EMBEDDING_KEY` 和 `KNOWLEDGE_EMBEDDING_MODEL` 配置远端向量服务。使用远端服务时，语义索引与查询会发送到配置的端点。
 
 ```powershell
 uv run ruff check app tests

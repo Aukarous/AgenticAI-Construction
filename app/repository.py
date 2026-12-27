@@ -92,6 +92,17 @@ class Repository:
             ).fetchone()
             for statement in (*SCHEMA, *LIBRARY_SCHEMA):
                 db.execute(statement)
+            if self.settings.local_embedding:
+                initialized = db.execute(
+                    "SELECT 1 FROM vector_sync_meta WHERE name='bootstrap'"
+                ).fetchone()
+                if not initialized:
+                    db.execute(
+                        "INSERT OR IGNORE INTO vector_sync_jobs(document_id) SELECT id FROM documents"
+                    )
+                    db.execute(
+                        "INSERT INTO vector_sync_meta(name,value) VALUES('bootstrap','1')"
+                    )
             if self.settings.demo and fresh:
                 _insert_batch(db, sample_ledger(date.today()))
 

@@ -34,6 +34,28 @@ SCHEMA = (
         chunk_id INTEGER NOT NULL, snapshot TEXT NOT NULL,
         PRIMARY KEY(report_id,issue_id,chunk_id))""",
     "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(tokens)",
+    """CREATE TABLE IF NOT EXISTS vector_sync_jobs(
+        document_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1)""",
+    """CREATE TABLE IF NOT EXISTS vector_sync_meta(
+        name TEXT PRIMARY KEY, value TEXT NOT NULL)""",
+    """CREATE TRIGGER IF NOT EXISTS vector_document_update AFTER UPDATE ON documents BEGIN
+        INSERT INTO vector_sync_jobs(document_id,revision) VALUES(NEW.id,1)
+        ON CONFLICT(document_id) DO UPDATE SET revision=revision+1;
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS vector_version_update AFTER UPDATE ON document_versions BEGIN
+        INSERT INTO vector_sync_jobs(document_id,revision) VALUES(NEW.document_id,1)
+        ON CONFLICT(document_id) DO UPDATE SET revision=revision+1;
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS vector_chunk_insert AFTER INSERT ON knowledge_chunks BEGIN
+        INSERT INTO vector_sync_jobs(document_id,revision)
+        SELECT document_id,1 FROM document_versions WHERE id=NEW.version_id
+        ON CONFLICT(document_id) DO UPDATE SET revision=revision+1;
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS vector_chunk_update AFTER UPDATE OF payload ON knowledge_chunks BEGIN
+        INSERT INTO vector_sync_jobs(document_id,revision)
+        SELECT document_id,1 FROM document_versions WHERE id=NEW.version_id
+        ON CONFLICT(document_id) DO UPDATE SET revision=revision+1;
+    END""",
     # 检索、问答和周报共用这个视图，防止旧向量或旧链接绕过版本校验。
     """CREATE VIEW IF NOT EXISTS usable_chunks AS
         SELECT c.*, d.code, v.document_id, v.filename, v.kind, v.sha256, v.revision,

@@ -1,5 +1,6 @@
 """FastAPI 入口，工作台与接口在同一来源提供，无需跨域配置。"""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import date
@@ -17,6 +18,7 @@ from app.changes.service import ChangeService
 from app.core import ROOT, Settings
 from app.knowledge.api import knowledge_router
 from app.knowledge.schemas import LibraryError
+from app.models.api import model_router
 from app.repository import ConflictError, MissingReport, Repository
 from app.schemas import (
     ImportBatch,
@@ -50,7 +52,33 @@ def create_app(
         # 仅恢复未完成的执行或已领取的人工决定，待审批次等待人工输入。
         for run_id in changes.store.initialize():
             await run_in_threadpool(changes.process, run_id)
-        yield
+
+        async def synchronize() -> None:
+            """后台重试持久队列，失败时保留任务并让普通检索继续可用。"""
+            from app.knowledge.vectorstore import sync_pending
+
+            while True:
+                try:
+                    with repository.transaction() as db:
+                        pending = db.execute(
+                            "SELECT 1 FROM vector_sync_jobs LIMIT 1"
+                        ).fetchone()
+                    if pending:
+                        await asyncio.to_thread(sync_pending, repository)
+                except (LibraryError, OSError, RuntimeError, ValueError):
+                    pass
+                await asyncio.sleep(5)
+
+        worker = asyncio.create_task(synchronize()) if config.local_embedding else None
+        try:
+            yield
+        finally:
+            if worker:
+                worker.cancel()
+                try:
+                    await worker
+                except asyncio.CancelledError:
+                    pass
 
     api = FastAPI(title="筑序 AI · 设计协调服务", lifespan=lifespan)
     router = APIRouter(prefix="/api/v1")
@@ -195,6 +223,7 @@ def create_app(
         return repository.review(report_id, decision)
 
     router.include_router(knowledge_router(repository))
+    router.include_router(model_router(config))
     router.include_router(change_router(changes))
     api.include_router(router)
     return api
