@@ -3,7 +3,7 @@
 import json
 import secrets
 import time
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, FastAPI, Request, Response
@@ -27,7 +27,7 @@ from app.governance.access import (
     role,
     scope,
 )
-from app.governance.gate import levels, origin, reviewer_for, session
+from app.governance.gate import levels, origin, session
 from app.knowledge.schemas import Contract, LibraryError
 from app.repository import Repository
 
@@ -36,13 +36,6 @@ class Classification(Contract):
     """按原件定级，下调必须说明理由。"""
 
     level: Level
-    reason: str = Field(min_length=1, max_length=500)
-
-
-class Decision(Contract):
-    """身份由会话取得，拒绝客户端代签。"""
-
-    decision: Literal["approve", "reject", "cancel"]
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -72,9 +65,6 @@ class Access:
             name = identity(self.repo, token)
             actor.set(name)
             session.set(digest(token) if name else "")
-            from app.governance.gate import ticket
-
-            ticket.set("")
             origin.set(("", (), ""))
             declared = req.headers.get("x-data-level", "internal")
             if declared not in LEVELS:
@@ -109,10 +99,7 @@ class Access:
                     ):
                         require(db, "lead", "admin", "security")
                     # 历史台账、报告和工作流包含衍生证据，统一按项目最高等级保护。
-                    if current != "demo" and (
-                        not path.startswith("/api/v1/governance/")
-                        or path.rstrip("/").endswith("/resume")
-                    ):
+                    if current != "demo" and not path.startswith("/api/v1/governance/"):
                         highest = max(
                             (
                                 LEVELS.index(r[0])
@@ -135,7 +122,7 @@ class Access:
 
 
 def install(api: FastAPI, repo: Repository) -> APIRouter:
-    """每个项目单独维护登录会话与审批资格。"""
+    """每个项目单独维护登录会话和发送权限。"""
     from fastapi.exception_handlers import request_validation_exception_handler
     from fastapi.exceptions import RequestValidationError
 
@@ -232,11 +219,8 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
             ):
                 raise LibraryError("不能停用自己或未知成员", 409)
             db.execute("DELETE FROM project_sessions WHERE name=?", (name,))
-            db.execute(
-                "UPDATE approval_requests SET status='revoked' WHERE (applicant=? OR reviewer=?) AND status IN ('pending','approved')",
-                (name, name),
-            )
-            audit(db, "停用", name, "会话及许可已撤销")
+            db.execute("DELETE FROM model_authorizations WHERE name=?", (name,))
+            audit(db, "停用", name, "会话及模型授权已撤销")
         return {"ok": True}
 
     @router.patch("/document-versions/{vid}/classification")
@@ -251,15 +235,6 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
                 (vid, data.level, actor.get()),
             )
             after = levels(db, [vid])[0]
-            for task in db.execute(
-                "SELECT id,sources FROM approval_requests WHERE status IN ('pending','approved')"
-            ):
-                if any(s["hash"] == before["hash"] for s in json.loads(task["sources"])):
-                    db.execute(
-                        "UPDATE approval_requests SET status='revoked' WHERE id=?",
-                        (task["id"],),
-                    )
-                    audit(db, "分级变更撤销许可", task["id"], vid)
             audit(db, "核定资料", str(vid), [before["level"], after["level"], data.reason])
             return after
 
@@ -270,118 +245,24 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
             require(db, "admin", "security")
             return levels(db, [r[0] for r in db.execute("SELECT id FROM document_versions")])
 
-    @router.get("/governance/approvals")
-    def approvals() -> list[dict[str, Any]]:
-        """等待工作跨重启保留，自动标记过期或变更的许可。"""
-        with repo.transaction(write=True) as db:
-            who = role(db)
-            result = []
-            for row in db.execute("SELECT * FROM approval_requests ORDER BY created DESC"):
-                applicant = row["applicant"] == actor.get()
-                if (
-                    not applicant
-                    and who not in reviewer_for(row["level"], row["purpose"])
-                    and who != "admin"
-                ):
-                    continue
-                item = dict(row)
-                item["mine"] = applicant
-                item["sources"] = json.loads(row["sources"])
-                if item["status"] in {"pending", "approved"}:
-                    state = (
-                        "expired"
-                        if row["expires"] <= int(time.time())
-                        else "stale"
-                        if levels(db, [s["id"] for s in item["sources"]]) != item["sources"]
-                        else ""
-                    )
-                    if state:
-                        db.execute(
-                            "UPDATE approval_requests SET status=? WHERE id=?",
-                            (state, row["id"]),
-                        )
-                        audit(db, state, row["id"], "许可已失效")
-                        item["status"] = state
-                item["can_decide"] = (
-                    not applicant
-                    and who in reviewer_for(row["level"], row["purpose"])
-                    and item["status"] == "pending"
-                )
-                item["can_resume"] = bool(
-                    applicant
-                    and item["status"] == "approved"
-                    and db.execute(
-                        "SELECT 1 FROM approval_retry WHERE task=?", (row["id"],)
-                    ).fetchone()
-                )
-                result.append(item)
-            return result
-
-    @router.post("/governance/approvals/{task}/decision")
-    def decide(task: str, data: Decision) -> dict[str, str]:
-        """条件更新防止两个复核人同时批准，撤销权归原申请人。"""
-        with repo.transaction(write=True) as db:
-            row = db.execute("SELECT * FROM approval_requests WHERE id=?", (task,)).fetchone()
-            if not row:
-                raise LibraryError("审批记录不存在", 404)
-            if data.decision == "cancel":
-                if actor.get() != row["applicant"]:
-                    raise LibraryError("仅申请人可撤销", 403)
-            elif actor.get() == row["applicant"] or role(db) not in reviewer_for(
-                row["level"], row["purpose"]
-            ):
-                raise LibraryError("需要独立且具备审批资格的账号", 403)
-            if row["status"] != "pending" and not (
-                data.decision == "cancel" and row["status"] == "approved"
-            ):
-                raise LibraryError("已处理，请刷新", 409)
-            items = json.loads(row["sources"])
-            if (
-                row["expires"] <= int(time.time())
-                or levels(db, [s["id"] for s in items]) != items
-            ):
-                raise LibraryError("来源变化或审批已过期", 409)
-            status = {"approve": "approved", "reject": "rejected", "cancel": "cancelled"}[
-                data.decision
-            ]
-            db.execute(
-                "UPDATE approval_requests SET status=?,reviewer=?,reason=? WHERE id=?",
-                (status, actor.get(), data.reason, task),
-            )
-            audit(db, status, task, data.reason)
-        return {"status": status}
-
-    @router.post("/governance/approvals/{task}/resume")
-    def resume(task: str) -> object:
-        """申请人重启后可继续相同问答或识别，最终出站时再次校验全部内容。"""
-        from app.governance.gate import ticket
-        from app.knowledge.models import answer
-        from app.knowledge.schemas import Question
-        from app.knowledge.service import KnowledgeService
-
+    @router.get("/governance/calls")
+    def calls() -> list[dict[str, Any]]:
+        """按任务关联本人最近的调用及结果，兼容历史审计事件。"""
         with repo.transaction() as db:
-            row = db.execute(
-                """SELECT a.*,r.operation,r.arguments FROM approval_requests a
-             JOIN approval_retry r ON a.id=r.task WHERE a.id=? AND a.applicant=?""",
-                (task, actor.get()),
-            ).fetchone()
-            if not row or row["status"] != "approved" or row["expires"] <= int(time.time()):
-                raise LibraryError("没有可继续的授权", 409)
-            sources = json.loads(row["sources"])
-            ids = [s["id"] for s in sources]
-            if levels(db, ids) != sources:
-                raise LibraryError("依据已发生变化", 409)
-            context = json.loads(row["context"])
-        scope.set((context[1], context[2]))
-        ticket.set(task)
-
-        service = KnowledgeService(repo)
-        if row["operation"] == "工程建议":
-            question = Question.model_validate_json(row["arguments"])
-            return answer(repo.settings, question, service.lookup(question))
-        if row["operation"] == "单页识别":
-            return service.recognize_fragment(ids[0], int(row["arguments"]))
-        return service.reparse(ids[0], True)
+            return [
+                dict(row) | {"detail": json.loads(row["detail"])}
+                for row in db.execute(
+                    """SELECT e.created,e.task,e.detail,COALESCE(r.action,CASE e.action
+                    WHEN 'pending' THEN 'revoked' WHEN 'used' THEN 'interrupted'
+                    ELSE e.action END) AS status
+                    FROM governance_events e LEFT JOIN governance_events r
+                    ON r.task=e.task AND r.actor=e.actor AND r.action IN ('success','failed')
+                    WHERE e.actor=? AND e.action IN ('sent','denied','pending','used')
+                    AND json_type(e.detail,'$.purpose') IS NOT NULL
+                    ORDER BY e.id DESC LIMIT 200""",
+                    (actor.get(),),
+                )
+            ]
 
     @router.get("/governance/events")
     def events(

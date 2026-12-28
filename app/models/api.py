@@ -1,17 +1,76 @@
 """模型状态和用户主动触发的测试接口。"""
 
+from urllib.parse import urlsplit
+
 import pymupdf
 from fastapi import APIRouter
 
 from app.core import Settings
-from app.governance.gate import bind
+from app.governance.access import actor, audit, role
+from app.governance.gate import authorized, bind, configuration
 from app.knowledge.local_embedding import MODEL_HOME, MODEL_NAME, embed_local
 from app.knowledge.models import chat, recognize
+from app.knowledge.schemas import Contract, LibraryError
+from app.repository import Repository
+
+
+class ModelAuthorization(Contract):
+    """绑定用户看到的服务配置，防止旧页面误授权新目标。"""
+
+    configuration: str
+    enabled: bool
 
 
 def model_router(settings: Settings) -> APIRouter:
     """绑定应用配置，避免状态接口暴露凭据和产生远程推理请求。"""
     router = APIRouter(tags=["模型管理"])
+
+    repo = Repository(settings)
+
+    @router.get("/models/authorization")
+    def authorization() -> dict[str, object]:
+        """展示授权范围，只显示主机名，避免泄漏带令牌的完整地址。"""
+        with repo.transaction() as db:
+            return {
+                "signed_in": role(db) != "demo",
+                "enabled": authorized(db, settings),
+                "configuration": configuration(settings),
+                "external": urlsplit(settings.model_url).hostname
+                if settings.model_key
+                else None,
+                "private": urlsplit(settings.private_url).hostname
+                if settings.private_key
+                else None,
+                "internal_external": settings.internal_external,
+                "vector": urlsplit(settings.embedding_url).hostname
+                if not settings.local_embedding and settings.embeddings_available
+                else None,
+                "vector_model": settings.embedding_model,
+            }
+
+    @router.post("/models/authorization")
+    def configure(data: ModelAuthorization) -> dict[str, bool]:
+        """在同一事务中保存或撤销本人授权并记录操作。"""
+        with repo.transaction(write=True) as db:
+            if role(db) == "demo":
+                raise LibraryError("请先登录项目账号", 403)
+            if data.enabled:
+                if data.configuration != configuration(settings):
+                    raise LibraryError("模型配置已变化，请重新打开模型管理", 409)
+                db.execute(
+                    """INSERT INTO model_authorizations(name,configuration) VALUES(?,?)
+                    ON CONFLICT(name) DO UPDATE SET configuration=excluded.configuration""",
+                    (actor.get(), data.configuration),
+                )
+            else:
+                db.execute("DELETE FROM model_authorizations WHERE name=?", (actor.get(),))
+            audit(
+                db,
+                "授权模型" if data.enabled else "撤销模型授权",
+                "models",
+                configuration(settings),
+            )
+        return {"enabled": data.enabled}
 
     @router.get("/models")
     @router.get("/models/status")

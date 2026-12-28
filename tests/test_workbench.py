@@ -19,9 +19,10 @@ pytestmark = pytest.mark.skipif(os.getenv("RUN_BROWSER") != "1", reason="按需�
 
 
 @pytest.fixture
-def site(tmp_path: Path) -> Iterator[str]:
+def site(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
     """绑定系统分配的回环端口，测试结束时关闭临时服务。"""
-    app = create_app(Settings(tmp_path / "test.sqlite3", demo=True))
+    config = Settings(tmp_path / "test.sqlite3", demo=True, **getattr(request, "param", {}))
+    app = create_app(config)
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -359,11 +360,24 @@ def test_review_desk(site: str, width: int) -> None:
         browser.close()
 
 
+@pytest.mark.parametrize(
+    "site",
+    [
+        dict(
+            knowledge_ai=True,
+            internal_external=True,
+            model_key="test",
+            model_url="https://example.invalid",
+        )
+    ],
+    indirect=True,
+)
 def test_review_login(site: str, tmp_path: Path) -> None:
-    """初始化后从登录、分级、成员创建到退出，验证浏览器会话与实际权限。"""
+    """初始化后从登录、分级、模型配置授权到退出，验证浏览器会话与实际权限。"""
+    from unittest.mock import patch
+
     from playwright.sync_api import expect, sync_playwright
-    from test_checks import sheet
-    from test_knowledge import META
+    from test_knowledge import META, pdf, response
 
     from app.governance.access import Member, add
     from app.repository import Repository
@@ -391,9 +405,9 @@ def test_review_login(site: str, tmp_path: Path) -> None:
             multipart={
                 **META,
                 "file": {
-                    "name": "test.xlsx",
-                    "mimeType": "application/octet-stream",
-                    "buffer": sheet(("D1", "门", "耐火等级", "A", "")),
+                    "name": "garage.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": pdf("车库净高 2.20 米"),
                 },
             },
         )
@@ -405,8 +419,41 @@ def test_review_login(site: str, tmp_path: Path) -> None:
         level.locator("button").click()
         expect(level).to_contain_text("内部")
         expect(level).not_to_contain_text("待分级")
-        desk.locator("[data-r=approvals]").click()
-        expect(desk).to_contain_text("模型请求")
+        # 在模型管理授权一次，关闭窗口后连续提问均直接返回。
+        desk.locator("[data-r=close]").click()
+        page.locator('.nav [data-page="docs"]').click()
+        page.locator('[data-k="models"]').click()
+        dialog = page.locator("#detail")
+        expect(dialog).to_contain_text("example.invalid")
+        dialog.locator('[data-k="authorize-model"]').click()
+        expect(dialog).to_contain_text("撤销授权")
+        page.keyboard.press("Escape")
+        with patch("app.knowledge.models.httpx.post") as outbound:
+            outbound.return_value = response(
+                {"choices": [{"message": {"content": "车库净高 2.20 米 [1]"}}]}
+            )
+            page.locator('[data-k="search"]').click()
+            form = page.locator("#kb-search")
+            form.locator('[name="use_model"]').check()
+            for query in ["车库净高", "车库"]:
+                form.locator('[name="query"]').fill(query)
+                with page.expect_response(lambda r: r.url.endswith("/knowledge/ask")) as answer:
+                    form.locator('[value="ask"]').click()
+                assert answer.value.ok, answer.value.text()
+                expect(page.locator(".kb-answer")).to_contain_text("2.20")
+            assert outbound.call_count == 2
+            page.locator(".person").click()
+            desk.locator("[data-r=calls]").click()
+            expect(desk).to_contain_text("example.invalid")
+            expect(desk.get_by_text("已完成", exact=True)).to_have_count(2)
+            expect(desk.locator("[data-r=approve]")).to_have_count(0)
+            desk.locator("[data-r=close]").click()
+            page.locator('[data-k="models"]').click()
+            dialog.locator('[data-k="authorize-model"]').click()
+            expect(dialog).to_contain_text("未授权")
+            expect(dialog.locator('[data-k="authorize-model"]')).to_have_text("授权当前配置")
+            page.keyboard.press("Escape")
+            page.locator(".person").click()
         desk.locator("[data-r=access]").click()
         with page.expect_navigation():
             desk.locator("[data-r=logout]").click()

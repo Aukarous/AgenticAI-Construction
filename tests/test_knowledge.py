@@ -276,7 +276,7 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         TestClient(create_app(config)) as session,
         patch("app.knowledge.models.httpx.post") as send,
     ):
-        from authorization import accounts, approve, classify
+        from authorization import accounts, classify, enable
 
         accounts(config, session)
         classify(session, upload(session, pdf("车库净高为 2.20 米")).json()["id"])
@@ -286,22 +286,20 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
             {"choices": [{"message": {"content": "车库净高为 2.20 米 [1]"}}]}
         )
 
-        def approved_ask() -> httpx.Response:
-            """用相同证据和两个账号验证单次授权。"""
-            body = {"query": "车库", "use_model": True}
-            held = session.post(KB + "/ask", json=body)
-            assert "审批" in held.json()["method"]
-            approve(session)
-            return session.post(KB + "/ask", json=body)
+        enable(session)
 
-        result = approved_ask().json()
+        def ask() -> httpx.Response:
+            """连续调用共用配置授权。"""
+            return session.post(KB + "/ask", json={"query": "车库", "use_model": True})
+
+        result = ask().json()
         assert result["method"] == "gpt-6-luna"
         send.return_value = response(
             {"choices": [{"message": {"content": "车库净高为 2.20 毫米 [1]"}}]}
         )
-        assert approved_ask().json()["method"].startswith("原文摘录")
+        assert ask().json()["method"].startswith("原文摘录")
         send.return_value = response({"choices": [{"message": {"content": "错误 99 米 [5]"}}]})
-        assert approved_ask().json()["method"].startswith("原文摘录")
+        assert ask().json()["method"].startswith("原文摘录")
         send.return_value = response(
             {"choices": [{"message": {"content": "识别得到的扫描文字"}}]}
         )
@@ -317,17 +315,7 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         assert retried.status_code == 200 and retried.json()["status"] == "Draft"
         assert session.get(scan_path + "/chunks").json()[0]["extraction"] == "gpt-6.1-terra"
         send.return_value = response({"data": [{"index": 0, "embedding": [1, 0]}]})
-        remote = KB + "/reindex?vectors=true"
-        assert session.post(remote).status_code == 409
-        approve(session)
         assert session.post(KB + "/reindex?vectors=true").json()["vectors"] == 1
-        assert (
-            session.post(
-                KB + "/search", json={"query": "语义匹配", "mode": "semantic"}
-            ).status_code
-            == 409
-        )
-        approve(session)
         assert (
             session.post(KB + "/search", json={"query": "语义匹配", "mode": "semantic"}).json()[
                 0

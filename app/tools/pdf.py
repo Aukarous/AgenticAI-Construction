@@ -68,7 +68,7 @@ def parse_pdf(data: bytes, settings: Settings, vision: bool = False) -> list[Fra
         raise LibraryError("PDF 无法读取，请检查文件是否损坏") from exc
     if not scans:
         return parts
-    # 同批所有页面由同一个许可绑定。客户端无法补充未选定的页。
+    # 按批次核验来源和配置，所有页面共用同一个目标服务。
     import hashlib
 
     from app.governance.gate import batch_verified, outbound

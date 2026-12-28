@@ -1,4 +1,4 @@
-"""在出站边界重新检查项目身份、来源快照和一次性审批许可。"""
+"""在出站边界重新检查项目身份、来源快照和模型配置授权。"""
 
 import json
 import secrets
@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core import Settings
 from app.governance.access import CLEARANCE, LEVELS, actor, audit, digest, role, scope
@@ -19,17 +20,40 @@ origin: ContextVar[tuple[str, tuple[int, ...], str]] = ContextVar(
     "origin", default=("", (), "")
 )
 batch_verified: ContextVar[str] = ContextVar("batch_verified", default="")
-ticket: ContextVar[str] = ContextVar("ticket", default="")
 session: ContextVar[str] = ContextVar("session", default="")
 
 
-class Held(LibraryError):
-    """由接口返回待审编号，业务层可同时反馈本机处理结果。"""
+def configuration(settings: Settings) -> str:
+    """绑定实际目标、模型及内部资料策略，凭据轮换无需重复授权。"""
+    return digest(
+        json.dumps(
+            [
+                settings.model_url,
+                settings.text_model,
+                settings.vision_model,
+                settings.model_available,
+                settings.summary_ai,
+                settings.openai_native,
+                settings.internal_external,
+                settings.private_url,
+                bool(settings.private_key),
+                settings.local_embedding,
+                settings.embedding_url,
+                settings.embedding_model,
+                bool(settings.embedding_key),
+            ]
+        )
+    )
 
-    def __init__(self, task: str, message: str, status: int = 409) -> None:
-        """用统一错误类型阻止业务降级时误认为外部请求已成功。"""
-        self.task = task
-        super().__init__(message + " · " + task, status)
+
+def authorized(db: sqlite3.Connection, settings: Settings) -> bool:
+    """授权仅对当前账号和当前配置生效。"""
+    return bool(
+        db.execute(
+            "SELECT 1 FROM model_authorizations WHERE name=? AND configuration=?",
+            (actor.get(), configuration(settings)),
+        ).fetchone()
+    )
 
 
 def bind(purpose: str, versions: list[int], extra: str = "") -> None:
@@ -38,7 +62,7 @@ def bind(purpose: str, versions: list[int], extra: str = "") -> None:
 
 
 def levels(db: sqlite3.Connection, versions: list[int]) -> list[dict[str, Any]]:
-    """相同原件的任何别名都继承最高等级，分级调整使旧许可失效。"""
+    """相同原件的任何别名都继承最高等级，每次调用重新计算。"""
     data = []
     for vid in sorted(set(versions)):
         row = db.execute(
@@ -77,15 +101,6 @@ def levels(db: sqlite3.Connection, versions: list[int]) -> list[dict[str, Any]]:
     return data
 
 
-def reviewer_for(level: str, purpose: str) -> set[str]:
-    """数据权限与业务审批岗位同时生效。"""
-    if level == "restricted":
-        return {"security"}
-    if level == "confidential":
-        return {"commercial", "security"}
-    return {"lead", "security", "admin"}
-
-
 def route(settings: Settings, level: str, purpose: str) -> str:
     """外部模型和专有服务分别配置，没有合规服务时保留本地结果。"""
     if level == "restricted":
@@ -100,7 +115,7 @@ def route(settings: Settings, level: str, purpose: str) -> str:
 def authorize(
     settings: Settings, purpose: str, model: str, payload: object, versions: list[int]
 ) -> tuple[str, str]:
-    """先记录决定再发送，重复点击仅一个线程能原子领取相同批准。"""
+    """每次发送前自动检查当前配置授权、会话和来源。"""
     repo = Repository(settings)
     user = actor.get()
     declared, why = scope.get()
@@ -126,24 +141,6 @@ def authorize(
         level = max([declared, *[s["level"] for s in sources]], key=LEVELS.index)
         if purpose in {"设计变更", "工程建议", "远程向量", "周报汇总", "参数提取"}:
             level = max(level, "internal", key=LEVELS.index)
-        destination = route(settings, level, purpose)
-        endpoint = (
-            settings.private_url
-            if destination == "private"
-            else settings.embedding_url
-            if purpose == "远程向量"
-            else settings.model_url
-        )
-        target = destination + " / " + model
-        context = [
-            auth,
-            declared,
-            why,
-            kind,
-            digest(extra),
-            digest(endpoint),
-            settings.internal_external,
-        ]
         if purpose in {"设计变更", "周报汇总"}:
             # 自由录入内容按项目中最严格的原始记录处理，包含历史与导入值。
             level = max(
@@ -153,9 +150,26 @@ def authorize(
                 ],
                 key=LEVELS.index,
             )
-            destination = route(settings, level, purpose)
-            target = destination + " / " + model
-            context[5] = digest(settings.private_url if destination == "private" else endpoint)
+        destination = route(settings, level, purpose)
+        endpoint = (
+            settings.private_url
+            if destination == "private"
+            else settings.embedding_url
+            if purpose == "远程向量"
+            else settings.model_url
+        )
+        context = [
+            auth,
+            declared,
+            why,
+            kind,
+            digest(extra),
+            digest(endpoint),
+            settings.internal_external,
+        ]
+        # 日志仅展示主机和模型，避免地址中的访问令牌进入界面和日志。
+        host = urlsplit(endpoint).hostname if destination != "local" else ""
+        target = " / ".join(filter(None, (destination, host, model)))
         fingerprint = digest(
             json.dumps(
                 [user, purpose, target, sources, context, payload],
@@ -194,67 +208,14 @@ def authorize(
             blocked = "当前岗位不能请求专业建议"
         elif destination == "local":
             blocked = "资料限本机处理或缺少合规服务，已阻止发送"
-        elif level != "public" or purpose in {"工程建议", "设计变更"}:
-            # 许可只绑定一份固定请求，其他申请人的许可不能被复用。
-            db.execute(
-                "UPDATE approval_requests SET status='expired' WHERE status IN ('pending','approved') AND expires<=?",
-                (now,),
-            )
-            permit = db.execute(
-                """SELECT * FROM approval_requests WHERE applicant=? AND digest=?
-             AND status IN ('pending','approved') ORDER BY created DESC LIMIT 1""",
-                (user, fingerprint),
-            ).fetchone()
-            if ticket.get() and (not permit or permit["id"] != ticket.get()):
-                blocked = "审批内容已变化，请刷新并重新发起"
-            elif permit:
-                task = permit["id"]
-                if permit["status"] == "pending":
-                    state = "pending"
-                elif permit["reviewer"] == user or role(
-                    db, permit["reviewer"]
-                ) not in reviewer_for(level, purpose):
-                    blocked = "审批资格发生变化"
-                else:
-                    db.execute(
-                        "UPDATE approval_requests SET status='used',used_at=? WHERE id=? AND status='approved'",
-                        (now, task),
-                    )
-            else:
-                state = "pending"
-                db.execute(
-                    """INSERT INTO approval_requests
-                  (id,applicant,purpose,level,target,sources,digest,status,expires,created,preview,context)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        task,
-                        user,
-                        purpose,
-                        level,
-                        target,
-                        json.dumps(sources, ensure_ascii=False),
-                        fingerprint,
-                        state,
-                        now + 3600,
-                        now,
-                        f"{len(json.dumps(payload, ensure_ascii=False).encode())} 字节 · {why[:100]}",
-                        json.dumps(context, ensure_ascii=False),
-                    ),
-                )
-        if state == "pending" and not blocked:
-            # 暂存重新执行所需的业务标识。原始图像、凭据与模型响应不进入队列。
-            if kind in {"工程建议", "扫描识别", "单页识别"}:
-                db.execute(
-                    "INSERT OR IGNORE INTO approval_retry VALUES(?,?,?)", (task, kind, extra)
-                )
+        elif not authorized(db, settings):
+            blocked = "请先在项目资料的「模型管理」授权当前模型配置"
         if blocked:
             state = "denied"
             detail["reason"] = blocked
         audit(db, state, task, detail)
     if blocked:
-        raise Held(task, blocked, 403)
-    if state == "pending":
-        raise Held(task, "已登记审批，获批后请原申请人继续相同操作", 409)
+        raise LibraryError(blocked, 403)
     return task, destination
 
 
@@ -266,7 +227,7 @@ def outbound(
     payload: object,
     versions: list[int] | None = None,
 ) -> Iterator[str]:
-    """在外发前消耗许可，异常仅记录分类，禁止自动重复发送。"""
+    """同一批次共用校验结果，记录调用结果及失败状态。"""
     if batch_verified.get() and purpose in {"扫描识别", "远程向量"}:
         yield batch_verified.get()
         return
@@ -284,8 +245,4 @@ def outbound(
         outcome = "success"
     finally:
         with Repository(settings).transaction(write=True) as db:
-            db.execute(
-                "UPDATE approval_requests SET status=? WHERE id=? AND status='used'",
-                (outcome, task),
-            )
             audit(db, outcome, task, {"purpose": purpose, "model": model})

@@ -28,7 +28,7 @@
   const pill=(v,bad=false)=>`<span class="rd-badge ${bad?'rd-risk':''}">${esc(v)}</span>`;
   const flatten=form=>Object.fromEntries(new FormData(form));
   const values=(form,name)=>new FormData(form).getAll(name).map(Number);
-  const viewTab=[['launch','发起审查'],['runs','审查台账'],['rules','规则版本'],['access','成员与分级'],['approvals','模型审批'],['events','审计记录']];
+  const viewTab=[['launch','发起审查'],['runs','审查台账'],['rules','规则版本'],['access','成员与分级'],['calls','模型调用记录'],['events','审计记录']];
   const tag=(list,labels,x)=>labels[list.indexOf(x)]||x;
   const level=x=>tag(options.levels,levels,x);
   const role=x=>tag(options.roles,roles,x);
@@ -42,7 +42,7 @@
     error.hidden=true;
     me=await api(gov+'me');
     const locked=me.configured&&!me.name;
-    if(!locked) options=await api(checks+'options').catch(e=>{if(['access','approvals','events'].includes(view))return options;throw e;});
+    if(!locked) options=await api(checks+'options').catch(e=>{if(['access','calls','events'].includes(view))return options;throw e;});
     if(stamp!==epoch)return;
     tab=locked?'access':view;
     header.innerHTML=`<strong>工程审查</strong>${btn('close','关闭')}<div class="rd-line">${viewTab.map(([k,l])=>btn(k,l)).join('')}</div>`;
@@ -53,7 +53,7 @@
     }
     if(!options)options={roles:['operator','lead','commercial','security','admin'],levels:['public','internal','confidential','restricted']};
     if(tab==='access')return access();
-    if(tab==='approvals')return approvals();
+    if(tab==='calls')return calls();
     if(tab==='events')return events();
     if(tab==='runs')return runs(id);
     if(tab==='rules')return rulePage();
@@ -161,7 +161,7 @@
       return;
     }
     body.innerHTML=`<section class="rd-line"><b>${esc(me.name)} · ${esc(role(me.role))}</b>
-      ${pill(me.private?'已配置私有服务':'机密资料限本地')}${pill(me.internal_external?'内部允许审批后外发':'内部优先使用私有服务')}
+      ${pill(me.private?'已配置私有服务':'机密资料限本地')}${pill(me.internal_external?'内部资料允许外发':'内部优先使用私有服务')}
       ${btn('logout','退出登录')}</section>`;
     body.insertAdjacentHTML('beforeend',`<section><h3>本次工作台输入等级</h3><p>用于问题与用户录入资料。服务端核对全部来源并使用最高等级。切换账号后恢复内部。</p>
         ${select('declared','问题与手填数据',names(options.levels,levels))}</section>`);
@@ -185,19 +185,17 @@
     }
   }
 
-  /** 仅展示服务端允许处理的任务，资料原文不出现在审计面板。 */
-  async function approvals(){
-    const data=await api(gov+'approvals');
-    const states={pending:'待审批',approved:'待申请人继续',used:'已领取',success:'已完成',failed:'调用失败',expired:'已过期',stale:'依据变化',rejected:'已拒绝',cancelled:'已撤销',revoked:'已作废',interrupted:'中断'};
-    body.innerHTML=`<section><div class="rd-line"><h3>模型请求</h3>${btn('approvals','刷新')}</div>
-      <p>批准仅对相同资料、内容、用途和目标生效一次。可继续的任务由原申请人点击执行，其他任务获批后在原页面重新提交。</p>
-      ${list(data,a=>`<article><div class="rd-line">${pill(states[a.status]||a.status)}<b>${esc(a.purpose)} · ${esc(a.applicant)}</b>${esc(level(a.level))}</div>
-        <p>${esc(a.target)} · ${esc(a.preview)} · 到期 ${fmt(a.expires)}<br>${esc(a.sources.map(s=>s.code+' '+s.revision+' (#'+s.id+')').join('、'))}</p>
-        <small>${esc(a.id)} · ${esc(a.reviewer)} ${esc(a.reason)}</small>
-        <div class="rd-toolbar">${a.can_decide?btn('approve','批准',a.id,true)+btn('reject','拒绝',a.id):''}
-        ${a.can_resume?btn('resume','继续原任务',a.id,true):''}
-        ${a.applicant===me.name&&['pending','approved'].includes(a.status)?btn('cancel','撤销申请',a.id):''}</div></article>`)}
-        <div id="rd-result"></div></section>`;
+  /** 只读展示本人调用的用途、目标和结果。 */
+  async function calls(){
+    const rows=await api(gov+'calls');
+    const states={sent:'发送中',success:'已完成',failed:'调用失败',denied:'已拦截',revoked:'旧申请已失效',interrupted:'已中断'};
+    body.innerHTML=`<section><div class="rd-line"><h3>我的模型调用</h3>${btn('calls','刷新')}</div>
+      ${list(rows,({detail:d,status,created,task})=>`<article>
+        <div class="rd-line">${pill(states[status]||status)}<b>${esc(d.purpose)}</b>${esc(level(d.level))}</div>
+        <p>${esc(d.target)} · ${fmt(created)}<br>${esc(d.reason||'')}</p>
+        <small>${esc(task)} · 资料版本 ${esc(d.sources.join('、')||'无')}</small>
+      </article>`)}
+    </section>`;
   }
 
   /** 审计只接受后端限定的查询条件。 */
@@ -229,7 +227,7 @@
         const pages=await api(checks+'versions/'+data.version+'/candidates?'+url);
         const box=inside('#rd-candidates');
         box.innerHTML=list(pages,(p,i)=>`<div class="rd-item">${original(data.version,p.page)} · ${esc(p.extraction)}
-          <p>${esc(p.excerpt)}</p>${btn('pick','填入原文',i)}${btn('suggest','申请模型辅助提取',i)}</div>`);
+          <p>${esc(p.excerpt)}</p>${btn('pick','填入原文',i)}${btn('suggest','模型辅助提取',i)}</div>`);
         const target=inside('[data-form=fact]').elements;
         box.onclick=async e=>{
           const b=e.target.closest('[data-r]');
@@ -238,7 +236,6 @@
           let row=part;
           try{
             if(b.dataset.r==='suggest'){
-              if(!confirm('申请将当前页前 4000 字发送给已核定的模型服务，继续？'))return;
               row=await api(checks+'versions/'+data.version+'/suggest?chunk_id='+part.chunk_id+'&parameter='+encodeURIComponent(data.parameter),'POST');
             }
             for(const [key,value] of Object.entries({chunk_id:part.chunk_id,parameter:data.parameter,excerpt:row.excerpt,value:row.value||part.values[0]||'',unit:row.unit||''}))target[key].value=value;
@@ -282,18 +279,8 @@
       inside('input[name=name]').focus();
     }else if(key==='remove'){facts.splice(Number(id),1);button.parentNode.remove();inside('#rd-facts').querySelectorAll('button').forEach((b,i)=>b.dataset.id=i);}
     else if(key==='logout'){await api(gov+'logout','POST');location.reload();}
-    else if(key==='disable'&&confirm('停用该账号并撤销未用授权？')){await api(gov+'members/'+encodeURIComponent(id)+'/disable','POST');await open('access');}
-    else if(['approve','reject','cancel'].includes(key)){
-      const reason=prompt('请填写'+({approve:'批准',reject:'驳回',cancel:'撤销'})[key]+'依据');
-      if(!reason?.trim())return;
-      await api(gov+'approvals/'+id+'/decision','POST',{decision:key,reason});
-      await approvals();
-    }else if(key==='resume'){
-      const answer=await api(gov+'approvals/'+id+'/resume','POST');
-      await approvals();
-      inside('#rd-result').innerHTML=`<article><h3>任务结果</h3><p>${esc(answer.answer||answer.filename)} · ${esc(answer.method||answer.status)}</p>${(answer.citations||[]).map(h=>`<p>${original(h.version_id,h.page)} ${esc(h.excerpt)}</p>`).join('')}</article>`;
-      inside('#rd-result').scrollIntoView();
-    }else if(key==='retry'){const r=await api(checks+'runs/'+id+'/retry','POST');await open('runs',r.id);}
+    else if(key==='disable'&&confirm('停用该账号并撤销模型授权？')){await api(gov+'members/'+encodeURIComponent(id)+'/disable','POST');await open('access');}
+    else if(key==='retry'){const r=await api(checks+'runs/'+id+'/retry','POST');await open('runs',r.id);}
     else if(key==='export'){
       const data=await api(checks+'runs/'+id+'/export');
       const link=document.createElement('a');

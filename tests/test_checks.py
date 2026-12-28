@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
-from authorization import accounts, approve, classify, login
+from authorization import accounts, classify, enable, login
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from test_knowledge import BASE, KB, VERSIONS, pdf, response, upload
@@ -138,8 +138,8 @@ def test_units_and_pdf_evidence(tmp_path: Path) -> None:
         assert c.get(API + "/runs/2/findings").json() == []
 
 
-def test_permit_binding_and_restart(tmp_path: Path) -> None:
-    """未核定、自签、未批准、重复领取和撤销都不能发送；独立签署可跨重启。"""
+def test_model_authorization_and_restart(tmp_path: Path) -> None:
+    """一次配置支持连续调用和重启，账号之间相互隔离。"""
     cfg = Settings(
         tmp_path / "policy.db",
         knowledge_ai=True,
@@ -159,41 +159,31 @@ def test_permit_binding_and_restart(tmp_path: Path) -> None:
             mock.assert_not_called()
             classify(c, vid)
             c.post(KB + "/ask", json=q)
-            task = c.get(GOV + "/approvals").json()[0]["id"]
-            path = f"{GOV}/approvals/{task}"
-            assert (
-                c.post(
-                    path + "/decision", json={"decision": "approve", "reason": "自行批准"}
-                ).status_code
-                == 403
-            )
-            assert (
-                c.post(
-                    path + "/decision",
-                    json={"decision": "approve", "reason": "代签", "reviewer": "checker"},
-                ).status_code
-                == 422
-            )
             mock.assert_not_called()
-            approve(c)
+            enable(c)
+            for _ in range(2):
+                c.post(KB + "/ask", json=q).raise_for_status()
+            assert mock.call_count == 2
+            records = c.get(GOV + "/calls").json()
+            assert [r["status"] for r in records[:2]] == ["success", "success"]
+            assert "example.invalid" in records[0]["detail"]["target"]
+            login(c, "checker")
+            assert c.get(GOV + "/calls").json() == []
+            c.post(KB + "/ask", json=q)
+            assert mock.call_count == 2
         with TestClient(create_app(cfg)) as c:
             login(c, "manager")
-            assert c.get(GOV + "/approvals").json()[0]["can_resume"]
-            c.post(KB + "/ask", json=dict(q, query="车库净高是多少"))
-            mock.assert_not_called()
-            answer = c.post(path + "/resume")
-            assert answer.status_code == 200, answer.text
-            assert mock.call_count == 1, answer.text
-            assert c.post(path + "/resume").status_code == 409
+            c.post(KB + "/ask", json=q).raise_for_status()
+            assert mock.call_count == 3
             classify(c, vid, "restricted")
             c.post(KB + "/ask", json=q)
-            assert mock.call_count == 1
+            assert mock.call_count == 3
             assert c.get(GOV + "/events?source=" + str(vid)).json()
             login(c, "checker")
             assert c.get(BASE + "/documents").status_code == 403
             assert c.get(GOV + "/events").status_code == 403
             assert c.post(BASE + "/knowledge/ask", json=q).status_code == 403
-            assert mock.call_count == 1
+            assert mock.call_count == 3
 
 
 def test_door_instance(tmp_path: Path) -> None:
@@ -228,8 +218,8 @@ def test_door_instance(tmp_path: Path) -> None:
         assert fact["origin"] == "实例" and fact["path"] == "Pset_DoorCommon.FireRating"
 
 
-def test_disabled_reviewer(tmp_path: Path) -> None:
-    """账号停用使已签署的许可失效。"""
+def test_disabled_sender(tmp_path: Path) -> None:
+    """账号停用使模型授权失效。"""
     cfg = Settings(
         tmp_path / "deny.db",
         knowledge_ai=True,
@@ -244,7 +234,75 @@ def test_disabled_reviewer(tmp_path: Path) -> None:
         vid = upload(c, pdf("车库净高 2.20 米")).json()["id"]
         classify(c, vid)
         c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
-        task = approve(c)
+        login(c, "checker")
+        c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
+        enable(c)
+        login(c, "manager")
         c.post(GOV + "/members/checker/disable").raise_for_status()
-        c.post(GOV + f"/approvals/{task}/resume")
+        from app.repository import Repository
+
+        with Repository(cfg).transaction() as db:
+            assert not db.execute(
+                "SELECT 1 FROM model_authorizations WHERE name='checker'"
+            ).fetchone()
         mock.assert_not_called()
+
+
+def test_revoke_and_configuration_change(tmp_path: Path) -> None:
+    """新地址不能沿用旧授权，撤销后立即停止发送，历史记录仍可查。"""
+    from dataclasses import replace
+
+    cfg = Settings(
+        tmp_path / "upgrade.db",
+        knowledge_ai=True,
+        internal_external=True,
+        model_key="test",
+        model_url="https://example.invalid",
+    )
+    path = BASE + "/models/authorization"
+    with TestClient(create_app(cfg)) as c:
+        accounts(cfg, c)
+        enable(c)
+        old = c.get(path).json()
+    with TestClient(create_app(replace(cfg, model_url="https://new.invalid"))) as c:
+        login(c, "manager")
+        assert not c.get(path).json()["enabled"]
+        assert (
+            c.post(
+                path, json={"configuration": old["configuration"], "enabled": True}
+            ).status_code
+            == 409
+        )
+        enable(c)
+        config = c.get(path).json()["configuration"]
+        c.post(path, json={"configuration": config, "enabled": False}).raise_for_status()
+        assert not c.get(path).json()["enabled"]
+        vid = upload(c, pdf("车库净高 2.20 米")).json()["id"]
+        classify(c, vid)
+        with patch("app.knowledge.models.httpx.post") as external:
+            c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
+            external.assert_not_called()
+        assert c.get(GOV + "/calls").json()[0]["status"] == "denied"
+        assert c.post(GOV + "/approvals/old/resume").status_code == 404
+
+
+def test_migrate_old_requests(tmp_path: Path) -> None:
+    """旧待办不会获得自动授权，历史记录在升级后仍可查询。"""
+    from app.repository import Repository
+
+    cfg = Settings(tmp_path / "legacy.db")
+    repo = Repository(cfg)
+    repo.initialize()
+    with repo.transaction(write=True) as db:
+        db.execute("CREATE TABLE approval_requests(status TEXT)")
+        db.executemany(
+            "INSERT INTO approval_requests VALUES(?)",
+            [("approved",), ("pending",), ("used",), ("success",)],
+        )
+    with TestClient(create_app(cfg)) as client:
+        accounts(cfg, client)
+        assert not client.get(BASE + "/models/authorization").json()["enabled"]
+        with repo.transaction() as db:
+            assert [
+                r[0] for r in db.execute("SELECT status FROM approval_requests ORDER BY rowid")
+            ] == ["revoked", "revoked", "interrupted", "success"]

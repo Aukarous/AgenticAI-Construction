@@ -57,7 +57,15 @@ def create_app(
             queued = [
                 r[0] for r in db.execute("SELECT id FROM check_runs WHERE status='queued'")
             ]
-            db.execute("UPDATE approval_requests SET status='interrupted' WHERE status='used'")
+            # 只迁移旧库，保留调用历史，待处理申请不得变成持久授权。
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='approval_requests'"
+            ).fetchone():
+                db.execute(
+                    """UPDATE approval_requests SET status=CASE status
+                    WHEN 'used' THEN 'interrupted' ELSE 'revoked' END
+                    WHERE status IN ('pending','approved','used')"""
+                )
         for key in queued:
             await run_in_threadpool(process, repository, key)
         # 仅恢复未完成的执行或已领取的人工决定，待审批次等待人工输入。
@@ -99,12 +107,6 @@ def create_app(
     @api.exception_handler(LibraryError)
     async def library_error(_: Request, error: LibraryError | ChangeError) -> JSONResponse:
         """仅反馈经过分类的资料操作错误。"""
-        from app.governance.gate import Held
-
-        if isinstance(error, Held):
-            return JSONResponse(
-                status_code=error.status, content={"detail": str(error), "task": error.task}
-            )
         return JSONResponse(status_code=error.status, content={"detail": str(error)})
 
     @api.exception_handler(MissingReport)

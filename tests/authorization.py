@@ -41,15 +41,9 @@ def classify(client: TestClient, vid: int, level: str = "internal") -> None:
     assert result.status_code == 200, result.text
 
 
-def approve(client: TestClient) -> str:
-    """独立复核后回到原会话的账号。"""
-    login(client, "checker")
-    records = client.get("/api/v1/governance/approvals").json()
-    task = next(r["id"] for r in records if r["status"] == "pending")
-    res = client.post(
-        f"/api/v1/governance/approvals/{task}/decision",
-        json={"decision": "approve", "reason": "核对测试范围"},
-    )
-    assert res.status_code == 200, res.text
-    login(client, "manager")
-    return task
+def enable(client: TestClient) -> None:
+    """按当前服务配置一次性开启账号的模型调用。"""
+    url = "/api/v1/models/authorization"
+    config = client.get(url).json()["configuration"]
+    result = client.post(url, json={"enabled": True, "configuration": config})
+    assert result.status_code == 200 and result.json()["enabled"], result.text

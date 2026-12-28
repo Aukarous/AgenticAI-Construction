@@ -208,7 +208,7 @@
         <label>文件日期<input name="date" type="date" value="${edit?file.date:date}" required></label>
         <label>资料状态<select name="status">${options(statusNames,edit?file.status:'Draft')}</select></label>
       </div>
-      ${!edit&&overview?.model_available?'<label><input type="checkbox" name="vision">登记扫描草稿，分级后再到详情中申请识别</label>':''}
+      ${!edit&&overview?.model_available?'<label><input type="checkbox" name="vision">登记扫描草稿，分级后再到详情中识别</label>':''}
       <div class="note">仅「已批准」与「协调用」且资料齐全的版本会成为在用版本，替换先前依据。草稿可稍后补全。</div>
       <p class="error" role="alert"></p>
       <div class="bottom"><button class="btn primary" type="submit">${edit?'保存并核验':'上传并解析'}</button></div></form>`);
@@ -301,6 +301,12 @@
   /** @return {Promise<void>} */
   async function modelDialog() {
     const status=await api('/models/status');
+    const grant=await api('/models/authorization');
+    // 仅在配置时说明发送范围，业务入口直接执行所选操作。
+    const targets=[['外部',grant.external],['私有',grant.private],['向量',grant.vector]]
+      .filter(([,host])=>host).map(([type,host])=>type+' · '+safe(host)).join('、');
+    const configured=grant.signed_in && (targets||grant.enabled);
+    const label=grant.enabled?'撤销授权':'授权当前配置';
     show('模型管理',`<div class="kb-form">
       <p>文本模型 · ${safe(status.text.name)} · ${status.text.configured?'已配置':'未配置'}
         <button class="kb-link" data-k="test-text">测试</button></p>
@@ -309,7 +315,25 @@
       <p>向量模型 · ${safe(status.embedding.name)} · ${status.embedding.configured?'已下载':'未下载'}
         <button class="kb-link" data-k="test-embedding">测试</button></p>
       <p>向量数据库 · Qdrant 本地模式 · ${status.qdrant.configured?'已启用':'未启用'}</p>
-      <p>文本和图文模型测试会发送虚构样例并可能产生费用。</p></div>`);
+      <p>文本和图文模型测试会发送虚构样例并可能产生费用。</p>
+      <h3>当前账号 · ${grant.enabled?'已授权':'未授权'}</h3>
+      <p>目标服务 · ${targets||'暂无远程服务'}${grant.vector?' · '+safe(grant.vector_model):''}</p>
+      <p>授权后，问答、扫描识别、参数提取、报告和远程向量任务会直接发送符合分级要求的内容，可能产生费用。内部资料${grant.internal_external?'可发往外部服务':'限本地或私有服务'}。本地检索和向量计算可直接使用。</p>
+      ${configured?`<button class="btn ${grant.enabled?'':'primary'}" data-k="authorize-model">${label}</button>`:grant.signed_in?'请先配置模型服务':'请先登录项目账号'}</div>`);
+    const toggle=content.querySelector('[data-k="authorize-model"]');
+    if(toggle) toggle.onclick=async event=>{
+      event.stopPropagation();
+      toggle.disabled=true;
+      try {
+        await api('/models/authorization','POST',{configuration:grant.configuration,enabled:!grant.enabled});
+        await modelDialog();
+      } catch(error) {
+        toggle.disabled=false;
+        const warning=document.createElement('p');
+        warning.textContent=error.message;
+        content.prepend(warning);
+      }
+    };
   }
 
   /** @param {number} chunk @param {number} offset @return {Promise<void>} */
@@ -401,7 +425,6 @@
     else if (action==='models') await modelDialog();
     else if (action==='edit-text') editText(Number(button.dataset.version),id);
     else if (action==='recognize-page') {
-      if (!confirm('将这一扫描页发送给图文模型识别，可能产生费用，继续？')) return;
       button.textContent='识别中…';
       await api('/document-versions/'+Number(button.dataset.version)+'/chunks/'+id+'/recognize','POST');
       await detail(Number(button.dataset.version));
@@ -409,7 +432,6 @@
     }
     else if (action==='test-text'||action==='test-vision'||action==='test-embedding') {
       const kind=action.substring(5);
-      if (kind!=='embedding'&&!confirm('发送虚构样例测试模型，可能产生 API 费用，继续？')) return;
       const result=await api('/models/'+kind+'/test','POST');
       toast(result.success?'模型测试通过':'模型未返回结果');
     }
@@ -418,14 +440,10 @@
     } else if (action==='link') await linkDialog(id,Number(button.dataset.offset||0));
     else if (action==='manage') await manage(button.dataset.issue,button.dataset.query);
     else if (action==='parse'||action==='vision') {
-      if (action==='vision'&&!confirm('发送无文本页面给图文模型识别？识别后的版本将转为待核验草稿。')) return;
       await api('/document-versions/'+id+'/parse?vision='+(action==='vision'),'POST');
       await detail(id);
       await paint();
     } else if (action==='reindex'||action==='vectors') {
-      if (action==='vectors'&&!confirm(overview?.embedding_mode==='local'?
-        '将在本机为在用资料重新生成语义索引，继续？':
-        '将向配置的向量服务发送在用资料，继续？')) return;
       const data=await api('/knowledge/reindex?vectors='+(action==='vectors'),'POST');
       toast('已重建 '+data.chunks+' 个片段的索引'+(data.vectors?'，生成 '+data.vectors+' 个向量':''));
       await paint();

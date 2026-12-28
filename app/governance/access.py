@@ -20,7 +20,8 @@ Level = Literal["public", "internal", "confidential", "restricted"]
 LEVELS = ("public", "internal", "confidential", "restricted")
 CLEARANCE = {"operator": 1, "lead": 1, "commercial": 2, "security": 3, "admin": 3}
 SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS approval_retry(task TEXT PRIMARY KEY,operation TEXT,arguments TEXT)",
+    """CREATE TABLE IF NOT EXISTS model_authorizations(
+    name TEXT PRIMARY KEY REFERENCES project_members(name), configuration TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS project_members(
     name TEXT PRIMARY KEY, role TEXT NOT NULL, password TEXT NOT NULL, active INTEGER NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS project_sessions(
@@ -28,13 +29,9 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_policies(
     version_id INTEGER PRIMARY KEY REFERENCES document_versions(id), level TEXT NOT NULL,
     actor TEXT NOT NULL, revision INTEGER NOT NULL)""",
-    """CREATE TABLE IF NOT EXISTS approval_requests(
-    id TEXT PRIMARY KEY, applicant TEXT, purpose TEXT, level TEXT, target TEXT, sources TEXT,
-    digest TEXT, status TEXT, reviewer TEXT, reason TEXT, expires INTEGER, used_at INTEGER,
-    created INTEGER, preview TEXT, context TEXT)""",
     """CREATE TABLE IF NOT EXISTS governance_events(
     id INTEGER PRIMARY KEY, created INTEGER, actor TEXT, action TEXT, task TEXT, detail TEXT)""",
-    """CREATE INDEX IF NOT EXISTS permit_lookup ON approval_requests(applicant,digest,status)""",
+    "CREATE INDEX IF NOT EXISTS call_lookup ON governance_events(actor,task,action)",
 )
 actor: ContextVar[str] = ContextVar("actor", default="")
 scope: ContextVar[tuple[str, str]] = ContextVar("scope", default=("internal", ""))

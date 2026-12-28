@@ -248,7 +248,7 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
         model_key="test",
     )
     with TestClient(create_app(settings)) as client, patch("app.llm.httpx.post") as send:
-        from authorization import accounts, approve
+        from authorization import accounts, enable
 
         accounts(settings, client)
         client.post(BASE + "/import", json={"issues": [issue(description="机密资料")]})
@@ -267,7 +267,7 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
         )
         client.post(REPORTS, json=REQUEST)
         send.assert_not_called()
-        approve(client)
+        enable(client)
         result = client.post(REPORTS, json={**REQUEST, "request": "整理内部纪要"}).json()[
             "result"
         ]
@@ -280,14 +280,10 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
             request=httpx.Request("POST", settings.model_url),
             json={"choices": [{"message": {"content": "逾期 99 项"}}]},
         )
-        client.post(REPORTS, json=REQUEST)
-        approve(client)
         mismatched = client.post(REPORTS, json=REQUEST).json()["result"]
         assert mismatched["wording"].startswith("本地模板")
         assert "99" not in mismatched["finding"]
         send.side_effect = httpx.TimeoutException("超时")
-        client.post(REPORTS, json=REQUEST)
-        approve(client)
         fallback = client.post(REPORTS, json=REQUEST).json()["result"]
         assert fallback["wording"].startswith("本地模板")
         assert fallback["statistics"] == result["statistics"]
