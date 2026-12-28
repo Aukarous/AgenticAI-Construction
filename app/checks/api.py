@@ -100,6 +100,7 @@ def router_for(repo: Repository) -> APIRouter:
                     id=r["id"],
                     revision=r["revision"],
                     author=r["author"],
+                    approver=r["approver"],
                 )
                 for r in db.execute("SELECT * FROM check_rules ORDER BY id DESC")
             ]
@@ -112,9 +113,11 @@ def router_for(repo: Repository) -> APIRouter:
             rev = db.execute(
                 "SELECT coalesce(max(revision),0)+1 FROM check_rules WHERE name=?", (rule.name,)
             ).fetchone()[0]
+            # 单人发布即核准，两项署名只从服务端登录上下文获取。
+            user = actor.get()
             key = db.execute(
-                "INSERT INTO check_rules(name,revision,body,author) VALUES(?,?,?,?)",
-                (rule.name, rev, rule.model_dump_json(), actor.get()),
+                "INSERT INTO check_rules(name,revision,body,author,approver) VALUES(?,?,?,?,?)",
+                (rule.name, rev, rule.model_dump_json(), user, user),
             ).lastrowid
             audit(db, "发布审查规则", str(key), rev)
             return {"id": key, "revision": rev}

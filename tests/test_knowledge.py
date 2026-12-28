@@ -343,6 +343,8 @@ def test_system_model_key_keeps_summary_local(monkeypatch: pytest.MonkeyPatch) -
 
 def test_official_client_uses_fixed_openai_address(tmp_path: Path) -> None:
     """官方客户端固定连接地址，测试不访问外部服务。"""
+    from openai import APIStatusError, APITimeoutError
+
     config = Settings(
         tmp_path / "official.sqlite3",
         knowledge_ai=True,
@@ -357,6 +359,20 @@ def test_official_client_uses_fixed_openai_address(tmp_path: Path) -> None:
         assert result.status_code == 200 and result.json()["success"]
         assert sdk.call_args.kwargs["base_url"] == "https://api.openai.com/v1"
         assert mocked.chat.completions.create.call_args.kwargs["model"] == "gpt-6-luna"
+
+        # 官方客户端异常可包含响应原文或访问地址，审计中只保留错误类别。
+        request = httpx.Request("POST", "https://example.invalid/?key=private-trace")
+        create = mocked.chat.completions.create
+        create.side_effect = APIStatusError(
+            "private-body", response=httpx.Response(429, request=request), body=None
+        )
+        assert session.post(BASE + "/models/text/test").status_code == 502
+        create.side_effect = APITimeoutError(request=request)
+        assert session.post(BASE + "/models/vision/test").status_code == 502
+        history = session.get(BASE + "/governance/calls")
+        assert history.json()[0]["detail"]["reason"] == "模型请求超时"
+        assert history.json()[1]["detail"]["reason"] == "模型服务返回 HTTP 429"
+        assert "private-trace" not in history.text and "private-body" not in history.text
 
 
 def test_human_edit_requires_reapproval(client: TestClient) -> None:
@@ -516,6 +532,10 @@ def test_probe_history_and_retry(tmp_path: Path) -> None:
             "failed",
         ]
         assert len({r["task"] for r in records.json()}) == 5
+        assert records.json()[4]["detail"]["reason"] == "模型请求超时"
+        assert records.json()[3]["detail"]["reason"] == "模型返回空内容"
+        assert records.json()[1]["detail"]["reason"] == "本地向量维度异常"
+        assert "reason" not in records.json()[0]["detail"]
         assert "secret-trace" not in records.text and "base64" not in records.text
         login(client, "checker")
         assert client.get(calls).json() == []

@@ -99,6 +99,8 @@ def test_units_and_pdf_evidence(tmp_path: Path) -> None:
             "owner": "建筑",
             "reference": "虚构项目说明 A.1",
         }
+        # 核准人只取登录会话，客户端不能署上其他成员的姓名。
+        assert c.post(API + "/rules", json={**rule, "approver": "checker"}).status_code == 422
         ids = []
         for op in ["max", "same"]:
             reply = c.post(
@@ -106,6 +108,10 @@ def test_units_and_pdf_evidence(tmp_path: Path) -> None:
             )
             assert reply.status_code == 201, reply.text
             ids.append(reply.json()["id"])
+        published = [r for r in c.get(API + "/rules").json() if r["id"] in ids]
+        assert len(published) == 2
+        assert all(r["approver"] == "manager" for r in published)
+        login(c, "checker")
         fact = {
             "chunk_id": row["id"],
             "object_id": "D1",
@@ -124,6 +130,8 @@ def test_units_and_pdf_evidence(tmp_path: Path) -> None:
         report = c.get(path).json()
         assert report["status"] == "done", report["error"]
         problems = c.get(path + "/findings").json()
+        snapshot = c.get(path + "/export").json()["report"]["coverage"]
+        assert [item["approver"] for item in snapshot] == ["manager", "manager"]
         assert len(problems) == 2, problems
         assert problems[0]["evidence"][0]["delta"] == "50.0"
         assert {e["page"] for e in problems[1]["evidence"]} == {None, 1}
@@ -300,3 +308,21 @@ def test_migrate_old_requests(tmp_path: Path) -> None:
             assert [
                 r[0] for r in db.execute("SELECT status FROM approval_requests ORDER BY rowid")
             ] == ["revoked", "revoked", "interrupted", "success"]
+
+
+def test_legacy_rules_keep_original_author(tmp_path: Path) -> None:
+    """升级旧库两次仍保留原发布人，内置及历史规则不会被当前账号补签。"""
+    import sqlite3
+
+    cfg = Settings(tmp_path / "rules.db")
+    with TestClient(create_app(cfg)) as client:
+        original = client.get(API + "/rules").json()[0]
+    with sqlite3.connect(cfg.database) as db:
+        db.execute("ALTER TABLE check_rules DROP COLUMN approver")
+        db.execute("UPDATE check_rules SET author='原用户' WHERE id=?", (original["id"],))
+    for _ in range(2):
+        with TestClient(create_app(cfg)) as client:
+            rows = client.get(API + "/rules").json()
+            legacy = next(row for row in rows if row["id"] == original["id"])
+            assert legacy["author"] == "原用户" and legacy["name"] == original["name"]
+            assert all(row["approver"] is None for row in rows)

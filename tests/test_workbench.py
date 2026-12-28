@@ -360,6 +360,124 @@ def test_review_desk(site: str, width: int) -> None:
         browser.close()
 
 
+def _review_account(tmp_path: Path) -> None:
+    """为浏览器使用的临时项目添加本机管理员。"""
+    from app.governance.access import Member, add
+    from app.repository import Repository
+
+    db = Repository(Settings(tmp_path / "test.sqlite3", demo=True))
+    with db.transaction(write=True) as tx:
+        add(
+            tx,
+            Member(name="manager", password="test-fixture-password", role="admin"),
+            first=True,
+        )
+
+
+def test_review_closure(site: str, tmp_path: Path) -> None:
+    """从发现问题到换版复查、关闭并下载报告，检查同一账号下的完整历史。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_checks import sheet
+    from test_knowledge import META
+
+    _review_account(tmp_path)
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page()
+        page.set_default_timeout(15000)
+        page.goto(site)
+        desk = page.locator("#review-desk")
+        form = desk.locator('[data-form="login"]')
+        form.locator("[name=name]").fill("manager")
+        form.locator("[name=password]").fill("test-fixture-password")
+        with page.expect_navigation():
+            form.locator("button").click()
+        response = page.request.post(
+            site + "/api/v1/documents/upload",
+            multipart={
+                **META,
+                "file": {
+                    "name": "doors.xlsx",
+                    "mimeType": "application/octet-stream",
+                    "buffer": sheet(("D7", "门", "耐火等级", "TBD", "")),
+                },
+            },
+        )
+        assert response.ok, response.text()
+        page.locator('.nav [data-page="docs"]').click()
+        page.locator("[data-checks]").click()
+        # 同一用户发布规则后可直接执行，报告应沿用核准人。
+        desk.locator("[data-r=rules]").click()
+        desk.locator('[data-r=copy][data-id="1"]').click()
+        rule = desk.locator('[data-form="rule"]')
+        rule.locator("[name=name]").fill("本地门检查")
+        with page.expect_response(
+            lambda r: r.url.endswith("/checks/rules") and r.request.method == "POST"
+        ) as published:
+            rule.locator("button").click()
+        assert published.value.ok, published.value.text()
+        key = str(published.value.json()["id"])
+        expect(desk.locator(".rd-item").filter(has_text="本地门检查")).to_contain_text(
+            "核准人 · manager"
+        )
+        desk.locator('[data-r=launch][data-id=""]').click()
+        expect(desk.locator("[name=versions]")).to_have_count(1)
+        desk.locator("[name=versions]").check()
+        desk.locator(f'[name=rules][value="{key}"]').check()
+        desk.locator("#rd-launch button[type=submit]").click()
+        expect(desk.locator("#rd-list article")).to_have_count(1, timeout=15000)
+        desk.locator("#rd-list summary").first.click()
+        expect(desk.locator("#rd-list")).to_contain_text("D7")
+
+        review = desk.locator('[data-form="review"]')
+        review.locator("[name=action]").select_option("confirmed")
+        review.locator("[name=reason]").fill("核对原件缺项")
+        review.locator("button").click()
+        expect(desk.locator("#rd-list")).to_contain_text("核对原件缺项")
+        # 只通过接口准备新版原件，其余操作均走工作台。
+        updated = page.request.post(
+            site + f"/api/v1/documents/{response.json()['document_id']}/versions",
+            multipart={
+                **{k: v for k, v in META.items() if k != "code"},
+                "revision": "V2",
+                "file": {
+                    "name": "doors-v2.xlsx",
+                    "mimeType": "application/octet-stream",
+                    "buffer": sheet(("D7", "门", "耐火等级", "A", "")),
+                },
+            },
+        )
+        assert updated.ok, updated.text()
+        desk.locator('[data-r=launch][data-id="1"]').click()
+        expect(desk.locator("[name=versions]:checked")).to_have_value(str(updated.json()["id"]))
+        expect(desk.locator("[name=rules]:checked")).to_have_value(key)
+        desk.locator("#rd-launch button[type=submit]").click()
+        expect(desk.locator("#rd-report h3").first).to_have_text("审查 #2")
+        expect(desk.locator('[data-r=export][data-id="2"]')).to_be_visible()
+        expect(desk.locator("#rd-list article")).to_have_count(0)
+        desk.locator('[data-r=runs][data-id="1"]').click()
+        desk.locator("#rd-list summary").click()
+        review.locator("[name=action]").select_option("resolved")
+        review.locator("[name=child]").fill("2")
+        review.locator("[name=reason]").fill("新版已补全")
+        review.locator("button").click()
+        expect(desk.locator("#rd-list")).to_contain_text("新版已补全")
+        with page.expect_download() as download:
+            desk.locator('[data-r=export][data-id="1"]').click()
+        file = download.value
+        assert file.suggested_filename.endswith("-1.json")
+        evidence = json.loads(file.path().read_text(encoding="utf8"))
+        assert evidence["report"]["snapshot"][0]["revision"] == "V1"
+        assert evidence["report"]["coverage"][0]["approver"] == "manager"
+        finding = evidence["findings"][0]
+        assert finding["status"] == "resolved" and finding["evidence"][0]["object_id"] == "D7"
+        assert [(h["actor"], h["action"], h["child"]) for h in finding["history"]] == [
+            ("manager", "confirmed", None),
+            ("manager", "resolved", 2),
+        ]
+        browser.close()
+
+
 @pytest.mark.parametrize(
     "site",
     [
@@ -379,16 +497,8 @@ def test_review_login(site: str, tmp_path: Path) -> None:
     from playwright.sync_api import expect, sync_playwright
     from test_knowledge import META, pdf, response
 
-    from app.governance.access import Member, add
-    from app.repository import Repository
+    _review_account(tmp_path)
 
-    db = Repository(Settings(tmp_path / "test.sqlite3", demo=True))
-    with db.transaction(write=True) as tx:
-        add(
-            tx,
-            Member(name="manager", password="test-fixture-password", role="admin"),
-            first=True,
-        )
     with sync_playwright() as driver:
         browser = driver.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page()
@@ -477,6 +587,7 @@ def test_review_login(site: str, tmp_path: Path) -> None:
         desk.locator("[data-r=calls]").click()
         expect(desk).to_contain_text("已拦截")
         expect(desk).to_contain_text("调用失败")
+        expect(desk).to_contain_text("模型请求超时")
         desk.locator("[data-r=access]").click()
         desk.locator('[name="declared"]').select_option("internal")
         desk.locator("[data-r=close]").click()

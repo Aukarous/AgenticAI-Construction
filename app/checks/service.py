@@ -14,7 +14,7 @@ from app.tools.properties import canonical
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS check_rules(
-id INTEGER PRIMARY KEY,name TEXT,revision INTEGER,body TEXT,author TEXT,UNIQUE(name,revision))""",
+id INTEGER PRIMARY KEY,name TEXT,revision INTEGER,body TEXT,author TEXT,approver TEXT,UNIQUE(name,revision))""",
     """CREATE TABLE IF NOT EXISTS check_runs(
 id INTEGER PRIMARY KEY,created TEXT,applicant TEXT,request TEXT,snapshot TEXT,status TEXT,
 coverage TEXT DEFAULT '[]',error TEXT,parent INTEGER REFERENCES check_runs(id))""",
@@ -44,6 +44,9 @@ def setup(db: sqlite3.Connection) -> None:
     """安装项目自有的完整性模板，数值限值必须由项目另行核定。"""
     for sql in SCHEMA:
         db.execute(sql)
+    # 历史版本只登记了发布人，保留空值，避免补签历史规则。
+    if "approver" not in {row[1] for row in db.execute("PRAGMA table_info(check_rules)")}:
+        db.execute("ALTER TABLE check_rules ADD COLUMN approver TEXT")
     for category, key, label, owner, risk in DEFAULTS:
         conditional = key == "access_confirmed"
         rule = Rule(
@@ -210,23 +213,23 @@ def process(repo: Repository, run: int) -> None:
         with repo.transaction() as db:
             row = db.execute("SELECT * FROM check_runs WHERE id=?", (run,)).fetchone()
             request = Launch.model_validate_json(row["request"])
-            rules = [
-                (
-                    i,
-                    Rule.model_validate_json(
-                        db.execute("SELECT body FROM check_rules WHERE id=?", (i,)).fetchone()[
-                            0
-                        ]
-                    ),
-                )
-                for i in request.rules
-            ]
+            rules: list[tuple[int, Rule]] = []
+            approvers: dict[int, str | None] = {}
+            for key in request.rules:
+                version = db.execute(
+                    "SELECT body,approver FROM check_rules WHERE id=?", (key,)
+                ).fetchone()
+                rules.append((key, Rule.model_validate_json(version["body"])))
+                approvers[key] = version["approver"]
             if not current(db, repo, row):
                 raise LibraryError("资料已变化，请重新检查", 409)
             objects, facts = collect(db, request)
         with repo.transaction(write=True) as db:
             event(db, run, f"已读取 {len(objects)} 个对象、{len(facts)} 项参数，执行规则核验")
         result = evaluate(rules, objects, facts)
+        # 核准人随版本冻结，复查和导出均不依赖当前登录会话。
+        for item in result["coverage"]:
+            item["approver"] = approvers[item["id"]]
         with repo.transaction(write=True) as db:
             if not current(db, repo, row):
                 raise LibraryError("执行期间资料已变化，请复查", 409)

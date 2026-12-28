@@ -284,10 +284,11 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
         assert "99" not in mismatched["finding"]
         assert client.get(calls).json()[0]["status"] == "failed"
         # 传输成功但协议异常、服务报错和超时都必须回退并记录真实状态。
-        for code, data in [
-            (500, {}),
-            (200, {"choices": []}),
-            (200, {"choices": [{"message": {"content": ""}}]}),
+        assert client.get(calls).json()[0]["detail"]["reason"] == "周报摘要未通过核验"
+        for code, data, reason in [
+            (500, {}, "模型服务返回 HTTP 500"),
+            (200, {"choices": []}, "模型响应解析失败"),
+            (200, {"choices": [{"message": {"content": ""}}]}, "周报摘要未通过核验"),
         ]:
             send.return_value = httpx.Response(
                 code, request=httpx.Request("POST", settings.model_url), json=data
@@ -295,6 +296,7 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
             local = client.post(REPORTS, json=REQUEST).json()["result"]
             assert local["wording"].startswith("本地模板")
             assert client.get(calls).json()[0]["status"] == "failed"
+            assert client.get(calls).json()[0]["detail"]["reason"] == reason
         send.side_effect = httpx.TimeoutException("超时")
         fallback = client.post(REPORTS, json=REQUEST).json()["result"]
         assert fallback["wording"].startswith("本地模板")

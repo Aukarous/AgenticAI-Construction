@@ -92,7 +92,7 @@
   /** 规则名称相同则追加版本。 */
   async function rulePage() {
     rules=await api(checks+'rules');
-    body.innerHTML=`<section><h3>发布项目规则</h3><p>同名保存会追加新版本。参数支持项目自定义字段，内置名称包括 ${esc(Object.values(options.metrics).join('、'))}。</p>
+    body.innerHTML=`<section><h3>发布项目规则</h3><p>发布时自动登记当前登录用户为核准人。同名保存会追加新版本。参数支持项目自定义字段，内置名称包括 ${esc(Object.values(options.metrics).join('、'))}。</p>
       <form data-form="rule"><div class="rd-grid">
       ${field('name','规则名称')}${field('category','对象类别','门')}${field('parameter','检查参数',Object.keys(options.metrics)[2])}
       ${select('op','检查方式',names(options.ops,operations))}
@@ -104,6 +104,7 @@
       ${submit('发布新版本')}</form></section>
       <section><h3>已登记版本</h3>${list(rules,r=>`<div class="rd-item"><b>${esc(r.name)} · V${r.revision}</b>
         <p>${esc([r.category,r.parameter,tag(options.ops,operations,r.op),r.limit,r.upper,r.unit,r.choices.join('、'),r.owner,r.reference].filter(v=>v!=null&&v!=='').join(' · '))}</p>
+        <p>发布人 · ${esc(r.author)}　核准人 · ${esc(r.approver||'未登记')}</p>
         ${btn('copy','编辑为新版本',r.id)}</div>`)}</section>`;
   }
 
@@ -123,7 +124,7 @@
         ${run.status==='failed'?btn('retry','重试',currentId):''}</div>
         <p>${esc(run.error||steps.map(e=>e.message).join(' → '))}</p>
         ${run.snapshot.map(s=>esc(s.code+' · '+s.revision)).join(' / ')}
-        ${run.coverage.map(row=>`<div class="rd-item">${esc(row.rule.name)} · ${esc(row.rule.reference)}
+        ${run.coverage.map(row=>`<div class="rd-item">${esc(row.rule.name)} · ${esc(row.rule.reference)} · 核准人 ${esc(row.approver||"未登记")}
           <p>${esc(Object.entries(row.counts).map(([k,v])=>k+' '+v).join('　'))}</p></div>`).join('')}
         </section>`;
     if(['running','queued'].includes(run.status)){

@@ -10,6 +10,9 @@ from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
+from openai import APIConnectionError, APIStatusError, APITimeoutError
+
 from app.core import Settings
 from app.governance.access import CLEARANCE, LEVELS, actor, audit, digest, role, scope
 from app.knowledge.citations import intact
@@ -196,6 +199,33 @@ def authorize(
     return task, destination
 
 
+def _failure_reason(error: Exception) -> str:
+    """沿显式异常链归类，仅保留固定文案和状态码，避免暴露正文或凭据。"""
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, (httpx.TimeoutException, APITimeoutError, TimeoutError)):
+            return "模型请求超时"
+        if isinstance(cause, (httpx.HTTPStatusError, APIStatusError)):
+            return f"模型服务返回 HTTP {cause.response.status_code}"
+        if isinstance(cause, (httpx.RequestError, APIConnectionError)):
+            return "模型服务连接失败"
+        if isinstance(cause, (ValueError, LookupError, TypeError, AttributeError)):
+            return "模型响应解析失败"
+        cause = cause.__cause__
+    if isinstance(error, LibraryError):
+        # 仅映射已知的本地校验结果，禁止直接记录第三方异常文本。
+        return {
+            "模型测试未返回内容，请检查配置后重试": "模型返回空内容",
+            "周报摘要未通过核验": "周报摘要未通过核验",
+            "本地向量维度异常，请检查模型文件后重试": "本地向量维度异常",
+            "本地向量模型不可用，请检查模型文件": "本地向量模型不可用",
+            "本地向量模型返回无效数据": "本地向量模型返回无效数据",
+            "向量数据格式或数量异常": "向量数据格式或数量异常",
+            "模型未返回可解析的文本": "模型响应解析失败",
+        }.get(str(error), "模型调用未通过校验")
+    return "模型调用异常"
+
+
 @contextmanager
 def outbound(
     settings: Settings,
@@ -230,9 +260,13 @@ def outbound(
     else:
         task, destination = authorize(settings, purpose, model, payload, versions or [])
     outcome = "failed"
+    result = {"purpose": purpose, "model": model}
     try:
         yield destination
         outcome = "success"
+    except Exception as exc:
+        result["reason"] = _failure_reason(exc)
+        raise
     finally:
         with Repository(settings).transaction(write=True) as db:
-            audit(db, outcome, task, {"purpose": purpose, "model": model})
+            audit(db, outcome, task, result)

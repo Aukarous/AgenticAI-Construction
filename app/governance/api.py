@@ -253,7 +253,10 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
             return [
                 dict(row) | {"detail": json.loads(row["detail"])}
                 for row in db.execute(
-                    """SELECT e.created,e.task,e.detail,COALESCE(r.action,CASE e.action
+                    """SELECT e.created,e.task,
+                    CASE WHEN r.action='failed' AND json_type(r.detail,'$.reason')='text'
+                    THEN json_set(e.detail,'$.reason',json_extract(r.detail,'$.reason'))
+                    ELSE e.detail END AS detail,COALESCE(r.action,CASE e.action
                     WHEN 'pending' THEN 'revoked' WHEN 'used' THEN 'interrupted'
                     ELSE e.action END) AS status
                     FROM governance_events e LEFT JOIN governance_events r

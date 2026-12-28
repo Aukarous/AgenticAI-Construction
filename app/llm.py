@@ -64,7 +64,7 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
     except LibraryError as exc:
         if exc.status == 403:
             return facts, f"本地模板（{exc}）"
-    except (httpx.HTTPError, ValueError, LookupError, TypeError):
+    except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError):
         # 网络和响应异常均不记录消息体，避免凭据或模型返回内容进入日志。
         pass
     return facts, "本地模板（模型未返回可用结果）"

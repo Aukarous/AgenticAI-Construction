@@ -43,9 +43,9 @@ def _post(url: str, key: str, payload: dict[str, object]) -> dict[str, object]:
         body = result.json()
         if isinstance(body, dict):
             return body
-    except (httpx.HTTPError, ValueError):
-        pass
-    raise LibraryError("模型服务不可用，请检查服务配置", 502)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise LibraryError("模型服务不可用，请检查服务配置", 502) from exc
+    raise LibraryError("模型未返回可解析的文本", 502)
 
 
 def chat(settings: Settings, system: str, content: str | list[dict[str, object]]) -> str:
@@ -95,9 +95,9 @@ def _chat(settings: Settings, system: str, content: str | list[dict[str, object]
             output = result.choices[0].message.content
             if isinstance(output, str):
                 return output.strip()
-        except (OpenAIError, IndexError, TypeError, ValueError):
-            pass
-        raise LibraryError("模型服务不可用，请检查服务配置", 502)
+        except (OpenAIError, LookupError, TypeError, ValueError, AttributeError) as exc:
+            raise LibraryError("模型服务不可用，请检查服务配置", 502) from exc
+        raise LibraryError("模型未返回可解析的文本", 502)
     body = _post(
         settings.model_url,
         settings.model_key,
@@ -181,24 +181,28 @@ def embed(settings: Settings, texts: list[str]) -> list[list[float]]:
             settings.embedding_key,
             {"model": settings.embedding_model, "input": texts},
         ).get("data")
-    error = LibraryError("向量数据格式或数量异常", 502)
-    if not isinstance(data, list) or len(data) != len(texts):
-        raise error
-    vectors: dict[int, list[float]] = {}
-    for row in data:
-        if not isinstance(row, dict) or not isinstance(row.get("index"), int):
+        # 单次向量调用在完整校验后记成功，批处理仍由外层统一记账。
+        error = LibraryError("向量数据格式或数量异常", 502)
+        if not isinstance(data, list) or len(data) != len(texts):
             raise error
-        vector = row.get("embedding")
+        vectors: dict[int, list[float]] = {}
+        for row in data:
+            if not isinstance(row, dict) or not isinstance(row.get("index"), int):
+                raise error
+            vector = row.get("embedding")
+            if (
+                not isinstance(vector, list)
+                or not 1 <= len(vector) <= 8192
+                or not all(
+                    isinstance(v, (float, int)) and abs(v) < 1e20 and math.isfinite(v)
+                    for v in vector
+                )
+            ):
+                raise error
+            vectors[row["index"]] = vector
         if (
-            not isinstance(vector, list)
-            or not 1 <= len(vector) <= 8192
-            or not all(
-                isinstance(v, (float, int)) and abs(v) < 1e20 and math.isfinite(v)
-                for v in vector
-            )
+            set(vectors) != set(range(len(texts)))
+            or len({len(v) for v in vectors.values()}) != 1
         ):
             raise error
-        vectors[row["index"]] = vector
-    if set(vectors) != set(range(len(texts))) or len({len(v) for v in vectors.values()}) != 1:
-        raise error
-    return [vectors[i] for i in range(len(texts))]
+        return [vectors[i] for i in range(len(texts))]
