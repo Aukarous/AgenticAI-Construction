@@ -72,6 +72,7 @@ def measures(report: dict[str, Any]) -> dict[str, int | float]:
         values[f"{prefix}通过数"] = row["passed"]
         values[f"{prefix}P50毫秒"] = row["p50_ms"]
         values[f"{prefix}P95毫秒"] = row["p95_ms"]
+    values.update(report.get("metrics", {}))
     return values
 
 

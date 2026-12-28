@@ -2,6 +2,7 @@
 
 import argparse
 import multiprocessing as mp
+import os
 import socket
 from multiprocessing.synchronize import Event
 
@@ -83,6 +84,15 @@ def main() -> None:
     port = parser.parse_args().port
     if not 1 <= port <= 65535:
         parser.error("端口范围为 1 到 65535")
+    # 只在工作台进程中启用，避免测试或命令行导入模型模块时写入运行库。
+    from app.core import ROOT, Settings
+    from app.telemetry import metrics_path
+
+    target = metrics_path(ROOT)
+    if target is not None:
+        if target.resolve() == Settings.from_env().database.resolve():
+            parser.error("请使用独立的模型计量库")
+        os.environ["SWANLAB_METRICS_DB"] = str(target)
     with socket.socket() as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

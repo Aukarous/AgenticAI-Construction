@@ -31,10 +31,19 @@ body:has(.nav [data-page="home"][aria-current="page"]) #dev-report{display:block
  #dev-report table{font-size:12px}
  #dev-report h2{font-size:18px}
 }
+#dev-report .dr-runtime{grid-column:1/-1}
+#dev-report .dr-runtime h3{margin:0}
+#dev-report .dr-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:18px 0 10px;gap:22px}
+#dev-report .dr-model{grid-template-columns:repeat(3,minmax(0,1fr))}
+#dev-report .dr-metrics>div{border-top:1px solid var(--line);padding-top:14px}
+#dev-report .dr-metrics h4,#dev-report .dr-metrics p{margin:0 0 6px;font-size:13px;font-weight:500}
+#dev-report .dr-metrics strong{display:block;color:#007767;font-size:27px;line-height:1.4;margin:3px 0 6px}
+#dev-report .dr-metrics strong.dr-empty{color:#64787b;font-size:18px;line-height:2.1}
+@media(max-width:680px){#dev-report .dr-metrics{grid-template-columns:1fr;gap:16px}}
 </style>
 <section class="wrap" id="dev-report" aria-labelledby="dr-title">
   <div class="dr-heading"><h2 id="dr-title">开发与评测</h2><span class="dr-badge">实测快照</span></div>
-  <p class="dr-note">上方工作台使用演示数据。以下结果来自 Git 记录和本次本机测试，更新于 <time id="dr-time"></time>。</p>
+  <p class="dr-note">上方工作台使用演示数据。下方分别展示提交记录、离线评测和本地累计数据，更新于 <time id="dr-time"></time>。</p>
   <div class="dr-grid">
     <article>
       <h3>开发进度</h3>
@@ -54,6 +63,35 @@ body:has(.nav [data-page="home"][aria-current="page"]) #dev-report{display:block
         <tbody id="dr-results"></tbody>
       </table>
       <p class="dr-note">每个专业各测资料齐全和缺证两例，预热后共计时 200 次。耗时仅覆盖本机专业分析。单位为微秒。P50 为中位耗时，P95 表示 95% 的调用在该时间内完成。</p>
+    </article>
+    <article class="dr-runtime" id="dr-runtime">
+      <div class="dr-heading"><h3>任务与人工复核</h3><span class="dr-badge">项目库累计 · 离线单列</span></div>
+      <div class="dr-metrics">
+        <div><h4>Agent 任务成功率</h4><strong id="dr-success"></strong>
+          <p id="dr-tasks"></p><p id="dr-offline"></p><small>业务成功率按已结束分析的变更任务统计。缺证转交人工且已产出意见，计为执行成功。</small></div>
+        <div><h4>人工复核驳回率</h4><strong id="dr-rejected"></strong>
+          <p id="dr-reviews"></p><small id="dr-signed"></small></div>
+      </div>
+    </article>
+    <article class="dr-runtime">
+      <div class="dr-heading"><h3>模型响应与用量</h3><span class="dr-badge" id="dr-samples"></span></div>
+      <div class="dr-metrics dr-model">
+        <div><h4>模型响应耗时</h4><strong id="dr-latency"></strong><p id="dr-tail"></p>
+          <small>P50 为中位耗时，P95 为第 95 百分位。计入网络等待。</small></div>
+        <div><h4>Token 消耗</h4><strong id="dr-tokens"></strong><p id="dr-usage"></p>
+          <small id="dr-coverage"></small></div>
+        <div><h4>估算成本 · USD</h4><strong id="dr-cost"></strong><p id="dr-priced"></p>
+          <small>按调用时配置的输入和输出单价汇总，仅包含已计价请求。</small></div>
+      </div>
+    </article>
+    <article class="dr-runtime">
+      <div class="dr-heading"><h3>知识库检索质量</h3><span class="dr-badge" id="dr-benchmark"></span></div>
+      <div class="dr-metrics dr-model">
+        <div><h4>首条命中率 · Hit@1</h4><strong id="dr-first"></strong><p id="dr-top1"></p></div>
+        <div><h4>前三命中率 · Hit@3</h4><strong id="dr-three"></strong><p id="dr-top3"></p></div>
+        <div><h4>平均倒数排名 · MRR@3</h4><strong id="dr-rank"></strong><p>第 1、2、3 名分别计 1、½、⅓，未命中计 0。</p></div>
+      </div>
+      <small>离线评测集 v1 使用 12 页虚构工程资料，按标注页码核验本地混合检索。线上查询质量需要单独标注。</small>
     </article>
   </div>
 </section>
@@ -114,5 +152,58 @@ body:has(.nav [data-page="home"][aria-current="page"]) #dev-report{display:block
     append(row, 'td', (agent.p50_ms * 1000).toFixed(2));
     append(row, 'td', (agent.p95_ms * 1000).toFixed(2));
   }
+  // 零次驳回可以得到 0%，没有复核样本时则保留空值。
+  const m = report.metrics || {};
+  const show = (id, value, empty = '暂无样本') => {
+    const node = byId(id);
+    node.textContent = value ?? empty;
+    if (value == null) node.classList.add('dr-empty');
+  };
+  const percent = n => n == null ? null : n.toFixed(2) + '%';
+  const count = n => n.toLocaleString('zh-CN');
+  const planned = m['Agent任务/计划任务数'];
+  const signed = m['人工复核/已复核数'];
+  const offline = m['Agent任务/离线成功率'];
+  show('success', percent(m['Agent任务/任务成功率'] ?? offline));
+  if (!planned && offline != null) byId('success').previousElementSibling.textContent = 'Agent 任务成功率 · 离线';
+  show('tasks', planned == null ? '未连接项目库' : !planned ? '项目库暂无已结束的任务' : '成功产出 ' + m['Agent任务/成功任务数'] + ' 项 · 计划 ' + planned + ' 项');
+  show('offline', offline == null ? '未运行离线工作流' :
+    '离线执行 ' + m['Agent任务/离线完成数'] + ' / ' + m['Agent任务/离线计划数'] +
+    ' · ' + percent(offline) + '（串行与并行）');
+  show('rejected', percent(m['人工复核/驳回率']), '暂无样本');
+  show('reviews', signed == null ? '未连接项目库' : '驳回 ' + m['人工复核/驳回数'] + ' 次 · 已签署 ' + signed + ' 次');
+  show('signed', signed == null ? '仅统计已签署记录' :
+    '变更驳回 ' + m['人工复核/变更驳回数'] + ' / ' + m['人工复核/变更已复核数'] +
+    '　周报驳回 ' + m['人工复核/周报驳回数'] + ' / ' + m['人工复核/周报已复核数']);
+  const calls = m['模型响应/调用数'];
+  const usage = m['用量与成本/用量样本数'];
+  const priced = m['用量与成本/已计价次数'];
+  const cost = m['用量与成本/估算成本美元'];
+  const input = m['用量与成本/输入Token'];
+  const output = m['用量与成本/输出Token'];
+  const p50 = m['模型响应/P50毫秒'];
+  const p95 = m['模型响应/P95毫秒'];
+  show('samples', calls == null ? '采集未开启' : calls ? '响应 ' + m['模型响应/响应数'] + ' / ' + calls + ' 次' : '已启用 · 0 次调用');
+  show('latency', p50 == null ? null : 'P50 ' + p50.toFixed(1) + ' ms');
+  show('tail', p95 == null ? '等待有效响应' : 'P95 ' + p95.toFixed(1) + ' ms');
+  show('tokens', usage ? count(input + output) : null);
+  show('usage', usage ? '输入 ' + count(input) + ' · 输出 ' + count(output) : '等待服务返回用量');
+  show('coverage', calls == null ? '启用后按记录累计' : '有效用量 ' + usage + ' / ' + calls + ' 次');
+  show('cost', cost == null ? null : '$' + cost.toLocaleString('en-US', {maximumSignificantDigits: 6}),
+    usage ? '缺少单价' : '暂无样本');
+  show('priced', calls == null ? '等待采集' : '已计价 ' + priced + ' / ' + calls + ' 次');
+  const n = m['知识检索/样本数'];
+  if (!n) {
+    show('benchmark', '暂无离线样本');
+    for (const id of ['first', 'three', 'rank']) show(id, null);
+    return;
+  }
+  show('benchmark', '离线混合检索 · ' + n + ' 条查询');
+  for (const [id, detail, rank] of [['first','top1',1],['three','top3',3]]) {
+    const ratio = m['知识检索/Hit@' + rank];
+    show(id, percent(100 * ratio));
+    show(detail, Math.round(n * ratio) + ' / ' + n + ' 条命中目标页');
+  }
+  show('rank', m['知识检索/MRR@3'].toFixed(4));
 })();
 </script>

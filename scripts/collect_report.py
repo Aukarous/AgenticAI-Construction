@@ -1,5 +1,6 @@
 """汇总当前代码版本和本次自动化测试的真实结果。"""
 
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -19,8 +20,12 @@ def _tests() -> dict[str, int | float]:
     """读取 pytest 的 JUnit 汇总，区分用例失败和执行中断。"""
     with TemporaryDirectory() as folder:
         report = Path(folder) / "results.xml"
+        # 模拟响应和临时签署只能进入测试库，避免它们增加实际样本数。
+        env = os.environ.copy()
+        for key in ("SWANLAB_METRICS_DB", "SWANLAB_PRICES_USD", "COORDINATION_DB"):
+            env.pop(key, None)
         run = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", f"--junitxml={report}"], cwd=ROOT
+            [sys.executable, "-m", "pytest", "-q", f"--junitxml={report}"], cwd=ROOT, env=env
         )
         # 退出码 1 表示存在失败用例，其余异常不能作为完整评测上报。
         if run.returncode not in (0, 1):

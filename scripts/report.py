@@ -6,12 +6,17 @@ from pathlib import Path
 
 from scripts.agent_benchmark import benchmark
 from scripts.collect_report import ROOT, collect
+from scripts.quality_metrics import snapshot
 
 
 def build(output: Path) -> None:
     """生成自包含的 HTML，保留工作台原始模板和可追溯的提交信息。"""
     report = collect()
-    report["agents"] = benchmark()
+    agents = benchmark()
+    report["agents"] = agents
+    report["metrics"] = snapshot(
+        ROOT, sum(int(a["passed"]) for a in agents), sum(int(a["total"]) for a in agents)
+    )
     report["suite"] = "六专业变更复核 v1"
     page = (ROOT / "index.html").read_bytes().decode("utf-8")
     panel = (ROOT / "scripts/dashboard.html").read_text(encoding="utf-8")

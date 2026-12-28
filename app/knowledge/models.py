@@ -8,18 +8,21 @@ import httpx
 
 from app.core import Settings
 from app.knowledge.schemas import Answer, Hit, LibraryError, Question
+from app.telemetry import measure
 
 
 def _post(url: str, key: str, payload: dict[str, object]) -> dict[str, object]:
     """统一限制超时，不把请求正文、凭据或上游错误写入响应。"""
     try:
-        result = httpx.post(
-            url, json=payload, headers={"Authorization": f"Bearer {key}"}, timeout=25
-        )
-        result.raise_for_status()
-        body = result.json()
-        if isinstance(body, dict):
-            return body
+        with measure(str(payload["model"]), embedding="input" in payload) as capture:
+            result = httpx.post(
+                url, json=payload, headers={"Authorization": f"Bearer {key}"}, timeout=25
+            )
+            result.raise_for_status()
+            body = result.json()
+            if isinstance(body, dict):
+                capture(body.get("usage"))
+                return body
     except (httpx.HTTPError, ValueError):
         pass
     raise LibraryError("模型服务不可用，请检查服务配置", 502)

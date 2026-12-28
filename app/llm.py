@@ -5,6 +5,7 @@ import re
 import httpx
 
 from app.core import Settings
+from app.telemetry import measure
 
 
 def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
@@ -20,23 +21,26 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
     if not settings.model_url or not settings.model_key:
         return facts, "本地模板"
     try:
-        response = httpx.post(
-            settings.model_url,
-            headers={"Authorization": f"Bearer {settings.model_key}"},
-            json={
-                "model": settings.text_model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "用简短中文润色协调周报导语，保持全部阿拉伯数字、顺序和含义，不推测原因、责任或处置方式。",
-                    },
-                    {"role": "user", "content": facts},
-                ],
-            },
-            timeout=12,
-        )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
+        with measure(settings.text_model) as capture:
+            response = httpx.post(
+                settings.model_url,
+                headers={"Authorization": f"Bearer {settings.model_key}"},
+                json={
+                    "model": settings.text_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "用简短中文润色协调周报导语，保持全部阿拉伯数字、顺序和含义，不推测原因、责任或处置方式。",
+                        },
+                        {"role": "user", "content": facts},
+                    ],
+                },
+                timeout=12,
+            )
+            response.raise_for_status()
+            body = response.json()
+            capture(body.get("usage") if isinstance(body, dict) else None)
+            content = body["choices"][0]["message"]["content"]
         # 数字被改写、省略或增加时直接回退，避免与结构化统计矛盾。
         if (
             isinstance(content, str)

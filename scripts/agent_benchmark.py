@@ -1,12 +1,15 @@
 """六专业离线基准 v1，测量预热后单次专业调用耗时和固定案例通过数。"""
 
 from datetime import date
+from pathlib import Path
 from statistics import median, quantiles
+from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 from app.agents.registry import SPECIALISTS
 from app.changes.schemas import Change, Context, Finding, Inputs, Supplier
 from app.schemas import Issue
+from app.workflows.design_change import execute
 from app.workflows.review import compare
 
 
@@ -116,3 +119,36 @@ def benchmark() -> list[dict[str, str | int | float]]:
             }
         )
     return rows
+
+
+def benchmark_tasks() -> dict[str, int | float]:
+    """实跑四批冻结输入，在进入人工签署前核对六个节点的结果。
+
+    同一专业在不同批次分别计数。某个批次提前失败时，尚未交付的专业仍计入分母。
+    """
+    planned = completed = 0
+    with TemporaryDirectory() as temp:
+        for complete in (True, False):
+            for parallel in (True, False):
+                context = _sample(complete).model_copy(update={"parallel": parallel})
+                planned += len(context.agents)
+                seen: set[str] = set()
+
+                def record(key: str, finding: Finding) -> None:
+                    """仅在专业名与计划一致时计入成功数，重复回调去重。"""
+                    if key in context.agents and finding.agent == SPECIALISTS[key].name:
+                        seen.add(key)
+
+                execute(
+                    Path(temp) / "runs.db",
+                    f"case-{complete}-{parallel}",
+                    context,
+                    record,
+                    lambda assessment: assessment,
+                )
+                completed += len(seen)
+    return {
+        "离线计划数": planned,
+        "离线完成数": completed,
+        "离线成功率": round(100 * completed / planned, 2),
+    }
