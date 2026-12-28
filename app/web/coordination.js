@@ -58,9 +58,8 @@
    * @return {Promise<T>}
    */
   function post(path, body) {
-    return request('/coordination' + path, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
-    });
+    // 复用工作台的请求头，周报与问答遵循相同的输入等级。
+    return window.workbenchApi('/coordination' + path, 'POST', body);
   }
 
   /** @param {string} stamp @return {string} */

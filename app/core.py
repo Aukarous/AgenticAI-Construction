@@ -35,9 +35,19 @@ class Settings:
     private_key: str = field(default="", repr=False)
 
     @property
+    def external_available(self) -> bool:
+        """外部服务地址和密钥必须成对配置。"""
+        return bool(self.model_url and self.model_key)
+
+    @property
+    def private_available(self) -> bool:
+        """私有服务使用独立地址和凭据，不借用外部密钥。"""
+        return bool(self.private_url and self.private_key)
+
+    @property
     def model_available(self) -> bool:
-        """知识问答与扫描页识别需要单独启用，不继承周报的默认行为。"""
-        return self.knowledge_ai and bool(self.model_url and self.model_key)
+        """功能开关控制问答和识别，实际目标由发送策略决定。"""
+        return self.knowledge_ai and (self.external_available or self.private_available)
 
     @property
     def embeddings_available(self) -> bool:
@@ -63,19 +73,24 @@ class Settings:
         )
         model_key = custom_key if custom_requested else openai_key
         ai_env = os.getenv("KNOWLEDGE_AI")
+        private_url = os.getenv("PROJECT_PRIVATE_URL", "")
+        private_key = os.getenv("PROJECT_PRIVATE_KEY", "")
+        private_ready = bool(private_url and private_key)
         return cls(
             database=Path(path) if path else ROOT / "data" / "demo.sqlite3",
             demo=not path,
             internal_external=os.getenv("PROJECT_ALLOW_INTERNAL") == "1",
-            private_url=os.getenv("PROJECT_PRIVATE_URL", ""),
-            private_key=os.getenv("PROJECT_PRIVATE_KEY", ""),
+            private_url=private_url,
+            private_key=private_key,
             model_url=model_url,
             model_key=model_key,
-            knowledge_ai=ai_env == "1" if ai_env is not None else bool(model_key),
+            knowledge_ai=ai_env == "1"
+            if ai_env is not None
+            else bool(model_key or private_ready),
             embedding_url=os.getenv("KNOWLEDGE_EMBEDDING_URL", ""),
             embedding_model=os.getenv("KNOWLEDGE_EMBEDDING_MODEL", ""),
             embedding_key=os.getenv("KNOWLEDGE_EMBEDDING_KEY", ""),
-            summary_ai=custom_requested,
+            summary_ai=custom_requested or private_ready,
             local_embedding=os.getenv("KNOWLEDGE_LOCAL_EMBEDDING", "1") == "1",
             openai_native=not custom_requested,
             qdrant_collection=os.getenv("QDRANT_COLLECTION", "engineering_knowledge_v1"),

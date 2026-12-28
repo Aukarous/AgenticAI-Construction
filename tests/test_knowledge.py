@@ -324,6 +324,8 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
 
 def test_system_model_key_keeps_summary_local(monkeypatch: pytest.MonkeyPatch) -> None:
     """系统密钥只发往官方地址，零散自定义配置不能混用系统密钥。"""
+    monkeypatch.delenv("PROJECT_PRIVATE_URL", raising=False)
+    monkeypatch.delenv("PROJECT_PRIVATE_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "fake-openai-key")
     monkeypatch.delenv("COORDINATION_MODEL_URL", raising=False)
     monkeypatch.delenv("COORDINATION_MODEL_KEY", raising=False)
@@ -405,3 +407,115 @@ def test_local_vectors_and_invalidated_version(tmp_path: Path) -> None:
         result = session.post(KB + "/search", json={"query": "地下室漏水", "mode": "vector"})
         assert result.status_code == 409 or result.json() == []
     _close_clients()
+
+
+def test_private_only_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """仅配置私有服务时，样例、问答、图文识别和周报均只访问指定端点。"""
+    from dataclasses import replace
+
+    from authorization import accounts, classify
+
+    for key in (
+        "COORDINATION_MODEL_URL",
+        "COORDINATION_MODEL_KEY",
+        "OPENAI_API_KEY",
+        "KNOWLEDGE_AI",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PROJECT_PRIVATE_URL", "https://private.invalid/chat?token=hidden")
+    monkeypatch.setenv("PROJECT_PRIVATE_KEY", "fixture-secret")
+    # 即使内部允许外发，也不得把私有密钥交给缺少凭据的外部服务。
+    monkeypatch.setenv("PROJECT_ALLOW_INTERNAL", "1")
+    cfg = replace(
+        Settings.from_env(), database=tmp_path / "private.db", demo=False, local_embedding=False
+    )
+    assert cfg.model_available and cfg.summary_ai and not cfg.external_available
+    monkeypatch.setenv("KNOWLEDGE_AI", "0")
+    assert not Settings.from_env().model_available
+    monkeypatch.delenv("PROJECT_PRIVATE_KEY")
+    assert not Settings.from_env().private_available
+    with (
+        TestClient(create_app(cfg)) as client,
+        patch("app.knowledge.models.httpx.post") as send,
+        patch("app.knowledge.models.OpenAI") as sdk,
+    ):
+        accounts(cfg, client)
+        headers = {"X-Data-Level": "restricted"}
+        state = client.get(BASE + "/models/status")
+        assert state.json()["text"]["configured"] and state.json()["vision"]["configured"]
+        assert state.json()["probe"] == "private" and "hidden" not in state.text
+        assert "本机" in client.get(BASE + "/models/status", headers=headers).json()["guidance"]
+        send.return_value = response(
+            {"choices": [{"message": {"content": "车库净高 2.20 米 [1]"}}]}
+        )
+        for kind in ["text", "vision"]:
+            assert client.post(BASE + "/models/" + kind + "/test").json()["success"]
+        vid = upload(client, pdf("车库净高 2.20 米")).json()["id"]
+        classify(client, vid)
+        query = {"query": "车库净高", "use_model": True}
+        assert client.post(KB + "/ask", json=query).json()["method"] == cfg.text_model
+        scan = upload(client, pdf(""), code="scan", vision="true").json()["id"]
+        classify(client, scan, "confidential")
+        client.post(f"{VERSIONS}/{scan}/parse?vision=true").raise_for_status()
+        assert send.call_args.kwargs["json"]["model"] == cfg.vision_model
+        send.return_value = response({"choices": [{"message": {"content": "错误 999 项"}}]})
+        client.post(
+            BASE + "/coordination/reports", json={"as_of": "2026-01-01"}
+        ).raise_for_status()
+        assert send.call_count == 5
+        for attempt in send.call_args_list:
+            assert attempt.args[0] == cfg.private_url
+            assert attempt.kwargs["headers"]["Authorization"] == "Bearer fixture-secret"
+        sdk.assert_not_called()
+        records = client.get(BASE + "/governance/calls")
+        assert len(records.json()) == 5
+        assert all("private.invalid" in r["detail"]["target"] for r in records.json())
+        assert "hidden" not in records.text and "fixture-secret" not in records.text
+        client.post(KB + "/ask", json=query, headers=headers)
+        assert send.call_count == 5
+
+
+def test_probe_history_and_retry(tmp_path: Path) -> None:
+    """固定样例失败后可直接重试，各次测试按账号和请求编号独立展示。"""
+    from authorization import accounts, login
+
+    cfg = Settings(
+        tmp_path / "probe.db",
+        knowledge_ai=True,
+        model_url="https://example.invalid",
+        model_key="fixture",
+    )
+    path = BASE + "/models"
+    calls = BASE + "/governance/calls"
+    with TestClient(create_app(Settings(tmp_path / "missing.db"))) as demo:
+        assert demo.get(path + "/status").json()["probe"] is None
+        assert demo.post(path + "/text/test").status_code == 409
+        assert demo.get(calls).json()[0]["status"] == "denied"
+    with (
+        TestClient(create_app(cfg)) as client,
+        patch("app.knowledge.models.httpx.post") as send,
+    ):
+        accounts(cfg, client)
+        assert "缺少" in client.get(path + "/status").json()["guidance"]
+        send.side_effect = httpx.TimeoutException("secret-trace")
+        assert client.post(path + "/text/test").status_code == 502
+        send.side_effect = None
+        send.return_value = response({"choices": [{"message": {"content": " "}}]})
+        assert client.post(path + "/vision/test").status_code == 502
+        send.return_value = response({"choices": [{"message": {"content": "OK"}}]})
+        assert client.post(path + "/text/test").json()["success"]
+        with patch("app.models.api.embed_local", side_effect=[[[1.0]], [[0.0] * 512]]):
+            assert client.post(path + "/embedding/test").status_code == 502
+            assert client.post(path + "/embedding/test").json()["success"]
+        records = client.get(calls)
+        assert [r["status"] for r in records.json()] == [
+            "success",
+            "failed",
+            "success",
+            "failed",
+            "failed",
+        ]
+        assert len({r["task"] for r in records.json()}) == 5
+        assert "secret-trace" not in records.text and "base64" not in records.text
+        login(client, "checker")
+        assert client.get(calls).json() == []

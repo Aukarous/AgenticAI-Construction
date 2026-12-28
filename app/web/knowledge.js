@@ -306,15 +306,17 @@
       .filter(([,host])=>host).map(([type,host])=>type+' · '+safe(host)).join('、');
     show('模型管理',`<div class="kb-form">
       <p>文本模型 · ${safe(status.text.name)} · ${status.text.configured?'已配置':'未配置'}
-        <button class="kb-link" data-k="test-text">测试</button></p>
+        <button class="kb-link" data-k="test-text" ${status.probe?'':'disabled'}>测试</button></p>
       <p>图文模型 · ${safe(status.vision.name)} · ${status.vision.configured?'已配置':'未配置'}
-        <button class="kb-link" data-k="test-vision">测试</button></p>
+        <button class="kb-link" data-k="test-vision" ${status.probe?'':'disabled'}>测试</button></p>
       <p>向量模型 · ${safe(status.embedding.name)} · ${status.embedding.configured?'已下载':'未下载'}
         <button class="kb-link" data-k="test-embedding">测试</button></p>
       <p>向量数据库 · Qdrant 本地模式 · ${status.qdrant.configured?'已启用':'未启用'}</p>
-      <p>文本和图文模型测试会发送虚构样例并可能产生费用。</p>
+      <p>业务调用 · ${safe(status.guidance)}</p>
+      <p>${status.probe?`文本和图文测试只向${status.probe==='private'?'私有服务':'外部服务'}发送固定样例，可能产生费用。`:''}测试结果可在「工程审查 → 模型调用记录」查看。</p>
+      <p class="note" role="status" id="kb-test-result" hidden></p>
       <p>目标服务 · ${targets||'暂无远程服务'}${status.vector?' · '+safe(status.vector_model):''}</p>
-      <p>模型配置并启用后可直接调用。发送前会自动检查资料等级和版本，内部资料${status.internal_external?'允许发送到外部服务':'仅限本地或私有服务'}。受限资料仅在本机处理。</p></div>`);
+      <p>模型配置并启用后可直接调用。服务端按实际资料等级和版本检查，内部资料${status.internal_external?'允许发送到外部服务':'仅限本地或私有服务'}。受限资料仅在本机处理。</p></div>`);
   }
 
   /** @param {number} chunk @param {number} offset @return {Promise<void>} */
@@ -406,15 +408,44 @@
     else if (action==='models') await modelDialog();
     else if (action==='edit-text') editText(Number(button.dataset.version),id);
     else if (action==='recognize-page') {
+      // 识别或刷新失败时恢复原标签，保留当前页供用户重试。
+      const label=button.textContent;
+      content.querySelector('[data-scan-error]')?.remove();
       button.textContent='识别中…';
-      await api('/document-versions/'+Number(button.dataset.version)+'/chunks/'+id+'/recognize','POST');
-      await detail(Number(button.dataset.version));
-      await paint();
+      try {
+        await api('/document-versions/'+Number(button.dataset.version)+'/chunks/'+id+'/recognize','POST');
+        await detail(Number(button.dataset.version));
+        await paint();
+      } catch (error) {
+        if (button.isConnected && modal.open) {
+          const warning=document.createElement('p');
+          warning.dataset.scanError='true';
+          warning.setAttribute('role','alert');
+          warning.className='error';
+          warning.textContent=error.message+'。可重试或核对文字。';
+          button.parentElement.after(warning);
+        } else toast(error.message);
+      } finally {
+        button.textContent=label;
+      }
     }
     else if (action==='test-text'||action==='test-vision'||action==='test-embedding') {
       const kind=action.substring(5);
-      const result=await api('/models/'+kind+'/test','POST');
-      toast(result.success?'模型测试通过':'模型未返回结果');
+      // 弹窗会遮挡后台提示，直接在测试按钮下方显示本次结果。
+      const note=content.querySelector('#kb-test-result');
+      // 串行执行固定样例，避免多个响应覆盖同一结果。
+      const buttons=content.querySelectorAll('[data-k^="test-"]:enabled');
+      buttons.forEach(el=>{el.disabled=true;});
+      note.hidden=false;
+      note.textContent='正在测试…';
+      try {
+        const result=await api('/models/'+kind+'/test','POST');
+        note.textContent=result.success?'模型测试通过':'模型未返回结果，请重试';
+      } catch(error) {
+        note.textContent=error.message+'。请检查配置后重试。';
+      } finally {
+        buttons.forEach(el=>{el.disabled=false;});
+      }
     }
     else if (action==='version'||action==='edit') {
       upload(await api('/document-versions/'+id+'/readiness'),action==='edit');

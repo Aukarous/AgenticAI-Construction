@@ -150,7 +150,7 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
                 "name": actor.get(),
                 "role": role(db) if actor.get() else "",
                 "configured": configured,
-                "private": bool(repo.settings.private_url and repo.settings.private_key),
+                "private": repo.settings.private_available,
                 "internal_external": repo.settings.internal_external,
             }
 
@@ -248,6 +248,8 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
     def calls() -> list[dict[str, Any]]:
         """按任务关联本人最近的调用及结果，兼容历史审计事件。"""
         with repo.transaction() as db:
+            # 本地演示没有登录账号，固定样例沿用审计表的本机身份。
+            owner = actor.get() or "本机"
             return [
                 dict(row) | {"detail": json.loads(row["detail"])}
                 for row in db.execute(
@@ -259,7 +261,7 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
                     WHERE e.actor=? AND e.action IN ('sent','denied','pending','used')
                     AND json_type(e.detail,'$.purpose') IS NOT NULL
                     ORDER BY e.id DESC LIMIT 200""",
-                    (actor.get(),),
+                    (owner,),
                 )
             ]
 

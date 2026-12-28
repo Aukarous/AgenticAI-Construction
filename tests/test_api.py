@@ -269,6 +269,8 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
             "result"
         ]
         assert result["wording"] == "gpt-6-luna"
+        calls = API + "/governance/calls"
+        assert client.get(calls).json()[0]["status"] == "success"
         body = send.call_args.kwargs["json"]
         assert body["model"] == settings.text_model
         assert "机密资料" not in str(body) and "内部纪要" not in str(body)
@@ -280,7 +282,28 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
         mismatched = client.post(REPORTS, json=REQUEST).json()["result"]
         assert mismatched["wording"].startswith("本地模板")
         assert "99" not in mismatched["finding"]
+        assert client.get(calls).json()[0]["status"] == "failed"
+        # 传输成功但协议异常、服务报错和超时都必须回退并记录真实状态。
+        for code, data in [
+            (500, {}),
+            (200, {"choices": []}),
+            (200, {"choices": [{"message": {"content": ""}}]}),
+        ]:
+            send.return_value = httpx.Response(
+                code, request=httpx.Request("POST", settings.model_url), json=data
+            )
+            local = client.post(REPORTS, json=REQUEST).json()["result"]
+            assert local["wording"].startswith("本地模板")
+            assert client.get(calls).json()[0]["status"] == "failed"
         send.side_effect = httpx.TimeoutException("超时")
         fallback = client.post(REPORTS, json=REQUEST).json()["result"]
         assert fallback["wording"].startswith("本地模板")
         assert fallback["statistics"] == result["statistics"]
+        assert client.get(calls).json()[0]["status"] == "failed"
+        send.reset_mock()
+        # 限制输入等级应在获取网络连接前拦截，仍可查阅和复核本地周报。
+        blocked = client.post(REPORTS, json=REQUEST, headers={"X-Data-Level": "restricted"})
+        assert blocked.json()["result"]["wording"].startswith("本地模板")
+        send.assert_not_called()
+        entry = client.get(calls).json()[0]
+        assert entry["status"] == "denied" and entry["detail"]["level"] == "restricted"

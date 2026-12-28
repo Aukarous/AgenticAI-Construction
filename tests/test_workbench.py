@@ -427,6 +427,18 @@ def test_review_login(site: str, tmp_path: Path) -> None:
         expect(dialog).to_contain_text("example.invalid")
         expect(dialog.locator('[data-k="authorize-model"]')).to_have_count(0)
         expect(dialog).to_contain_text("配置并启用后可直接调用")
+        # 连通测试失败和重试均应在当前弹窗反馈，并进入个人记录。
+        import httpx
+
+        with patch("app.knowledge.models.httpx.post") as probe:
+            probe.side_effect = httpx.TimeoutException("测试超时")
+            button = dialog.locator('[data-k="test-text"]')
+            button.click()
+            expect(dialog.locator("#kb-test-result")).to_contain_text("重试")
+            probe.side_effect = None
+            probe.return_value = response({"choices": [{"message": {"content": "OK"}}]})
+            button.click()
+            expect(dialog.locator("#kb-test-result")).to_contain_text("模型测试通过")
         page.keyboard.press("Escape")
         with patch("app.knowledge.models.httpx.post") as outbound:
             outbound.return_value = response(
@@ -445,8 +457,71 @@ def test_review_login(site: str, tmp_path: Path) -> None:
             page.locator(".person").click()
             desk.locator("[data-r=calls]").click()
             expect(desk).to_contain_text("example.invalid")
-            expect(desk.get_by_text("已完成", exact=True)).to_have_count(2)
+            expect(desk.get_by_text("已完成", exact=True)).to_have_count(3)
             expect(desk.locator("[data-r=approve]")).to_have_count(0)
+        desk.locator("[data-r=access]").click()
+        # 用户在分级页选择受限后，周报仍可生成，但禁止发出网络请求。
+        desk.locator('[name="declared"]').select_option("restricted")
+        desk.locator("[data-r=close]").click()
+        page.get_by_role("button", name="设计协调", exact=True).click()
+        with patch("app.llm.httpx.post") as send:
+            with page.expect_request(
+                lambda req: req.url.endswith("/coordination/reports") and req.method == "POST"
+            ) as report:
+                page.locator("#co-generate").click()
+            assert report.value.headers["x-data-level"] == "restricted"
+            expect(page.locator(".co-report")).to_contain_text("本地模板")
+            send.assert_not_called()
+        page.keyboard.press("Escape")
+        page.locator(".person").click()
+        desk.locator("[data-r=calls]").click()
+        expect(desk).to_contain_text("已拦截")
+        expect(desk).to_contain_text("调用失败")
+        desk.locator("[data-r=access]").click()
+        desk.locator('[name="declared"]').select_option("internal")
+        desk.locator("[data-r=close]").click()
+
+        # 真实上传空白页，先模拟网络故障，再从同一个按钮重试并读取草稿。
+        scanned = page.request.post(
+            site + "/api/v1/documents/upload",
+            multipart={
+                **META,
+                "code": "SCAN-05",
+                "vision": "true",
+                "file": {
+                    "name": "scan-page.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": pdf(""),
+                },
+            },
+        )
+        assert scanned.ok, scanned.text()
+        scan_id = scanned.json()["id"]
+        assert page.request.patch(
+            site + f"/api/v1/document-versions/{scan_id}/classification",
+            data={"level": "internal", "reason": "测试扫描页"},
+        ).ok
+        page.locator('.nav [data-page="docs"]').click()
+        page.locator(f'[data-k="detail"][data-id="{scan_id}"]').first.click()
+        retry = dialog.locator('[data-k="recognize-page"]').first
+        with patch("app.knowledge.models.httpx.post") as service:
+            service.side_effect = httpx.TimeoutException("测试超时")
+            retry.click()
+            expect(dialog.locator("[data-scan-error]")).to_contain_text("重试")
+            expect(retry).to_be_enabled()
+            expect(retry).to_have_text("识别本页")
+            service.side_effect = None
+            service.return_value = response(
+                {"choices": [{"message": {"content": "识别重试成功"}}]}
+            )
+            retry.click()
+            expect(dialog).to_contain_text("识别重试成功")
+            expect(dialog.locator("[data-scan-error]")).to_have_count(0)
+            assert service.call_count == 2
+        page.keyboard.press("Escape")
+        page.locator(".person").click()
+        desk.locator("[data-r=calls]").click()
+        expect(desk.get_by_text("单页识别", exact=True)).to_have_count(2)
         desk.locator("[data-r=access]").click()
         with page.expect_navigation():
             desk.locator("[data-r=logout]").click()

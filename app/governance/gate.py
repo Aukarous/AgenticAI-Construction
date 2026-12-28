@@ -73,9 +73,21 @@ def route(settings: Settings, level: str, purpose: str) -> str:
     if level == "restricted":
         return "local"
     if level == "confidential" or (level == "internal" and not settings.internal_external):
-        if settings.private_url and settings.private_key and purpose != "远程向量":
+        if settings.private_available and purpose != "远程向量":
             return "private"
         return "local"
+    # 单独配置私有周报时，即使系统另有通用密钥，也禁止借用它发送汇总数据。
+    if purpose == "周报汇总" and settings.openai_native:
+        return "private" if settings.private_available else "local"
+    if purpose != "远程向量" and not settings.external_available:
+        return "private" if settings.private_available else "local"
+    return "external"
+
+
+def probe_route(settings: Settings) -> str:
+    """固定样例优先测试默认业务目标，只有外部配置时仅验证外部连通性。"""
+    if settings.private_available and route(settings, "internal", "工程建议") == "private":
+        return "private"
     return "external"
 
 
@@ -196,14 +208,27 @@ def outbound(
     if batch_verified.get() and purpose in {"扫描识别", "远程向量"}:
         yield batch_verified.get()
         return
-    if purpose == "连通验证":
-        # 测试接口仅发送服务端固定样例，禁止接收业务参数。
+    if purpose in {"连通验证", "本地向量测试"}:
+        # 固定样例不携带业务数据，仍使用与业务调用相同的任务编号及结果记录。
+        destination = "local" if purpose == "本地向量测试" else probe_route(settings)
+        endpoint = settings.private_url if destination == "private" else settings.model_url
+        host = urlsplit(endpoint).hostname if destination != "local" else ""
+        task = secrets.token_hex(12)
+        disabled = destination != "local" and not settings.model_available
+        detail = {
+            "purpose": purpose,
+            "target": " / ".join(filter(None, (destination, host, model))),
+            "sources": [],
+        }
+        if disabled:
+            detail["reason"] = "模型服务尚未配置或未启用"
         with Repository(settings).transaction(write=True) as db:
             role(db)
-            audit(db, "固定样例测试", model, purpose)
-        yield "external"
-        return
-    task, destination = authorize(settings, purpose, model, payload, versions or [])
+            audit(db, "denied" if disabled else "sent", task, detail)
+        if disabled:
+            raise LibraryError(str(detail["reason"]), 409)
+    else:
+        task, destination = authorize(settings, purpose, model, payload, versions or [])
     outcome = "failed"
     try:
         yield destination

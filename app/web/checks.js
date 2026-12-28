@@ -191,9 +191,9 @@
     const states={sent:'发送中',success:'已完成',failed:'调用失败',denied:'已拦截',revoked:'旧申请已失效',interrupted:'已中断'};
     body.innerHTML=`<section><div class="rd-line"><h3>我的模型调用</h3>${btn('calls','刷新')}</div>
       ${list(rows,({detail:d,status,created,task})=>`<article>
-        <div class="rd-line">${pill(states[status]||status)}<b>${esc(d.purpose)}</b>${esc(level(d.level))}</div>
-        <p>${esc(d.target)} · ${fmt(created)}<br>${esc(d.reason||'')}</p>
-        <small>${esc(task)} · 资料版本 ${esc(d.sources.join('、')||'无')}</small>
+        <div class="rd-line">${pill(states[status]||status)}<b>${esc(d.purpose)}</b>${esc(d.level?level(d.level):'固定样例')}</div>
+        <p>${esc(d.target||'本地')} · ${fmt(created)}<br>${esc(d.reason||'')}</p>
+        <small>${esc(task)} · 资料版本 ${esc((d.sources||[]).join('、')||'无')}</small>
       </article>`)}
     </section>`;
   }

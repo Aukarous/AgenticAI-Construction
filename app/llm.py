@@ -17,7 +17,9 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
     Returns:
         周报导语及实际生成方式。
     """
-    if not settings.summary_ai or not settings.model_url or not settings.model_key:
+    if not settings.summary_ai or not (
+        settings.external_available or settings.private_available
+    ):
         return facts, "本地模板"
     from app.governance.gate import outbound
     from app.knowledge.schemas import LibraryError
@@ -48,16 +50,21 @@ def draft_summary(facts: str, settings: Settings) -> tuple[str, str]:
                 },
                 timeout=12,
             )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        # 数字被改写、省略或增加时直接回退，避免与结构化统计矛盾。
-        if (
-            isinstance(content, str)
-            and len(content) <= 500
-            and re.findall(r"\d+", content) == re.findall(r"\d+", facts)
-        ):
+            # 只有响应成功、内容可解析且数字通过核验，才将本次调用记为成功。
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            if (
+                not isinstance(content, str)
+                or not content.strip()
+                or len(content) > 500
+                or re.findall(r"\d+", content) != re.findall(r"\d+", facts)
+            ):
+                raise LibraryError("周报摘要未通过核验", 502)
             return content.strip(), settings.text_model
-    except (LibraryError, httpx.HTTPError, ValueError, LookupError, TypeError):
+    except LibraryError as exc:
+        if exc.status == 403:
+            return facts, f"本地模板（{exc}）"
+    except (httpx.HTTPError, ValueError, LookupError, TypeError):
         # 网络和响应异常均不记录消息体，避免凭据或模型返回内容进入日志。
         pass
     return facts, "本地模板（模型未返回可用结果）"

@@ -52,9 +52,9 @@ def chat(settings: Settings, system: str, content: str | list[dict[str, object]]
     """所有业务文字与图像使用同一发送前检查。"""
     from dataclasses import replace
 
-    if not settings.model_available:
-        raise LibraryError("尚未启用知识库模型服务", 409)
     purpose = origin.get()[0] or ("扫描识别" if isinstance(content, list) else "工程建议")
+    if purpose != "连通验证" and not settings.model_available:
+        raise LibraryError("尚未启用知识库模型服务", 409)
     model = settings.text_model if isinstance(content, str) else settings.vision_model
     with outbound(settings, purpose, model, [system, content]) as route:
         if route == "private":
@@ -64,12 +64,16 @@ def chat(settings: Settings, system: str, content: str | list[dict[str, object]]
                 model_url=settings.private_url,
                 model_key=settings.private_key,
             )
-        return _chat(settings, system, content)
+        result = _chat(settings, system, content)
+        # 空白扫描页交给识别流程处理，连通测试必须得到非空响应。
+        if not result and purpose == "连通验证":
+            raise LibraryError("模型测试未返回内容，请检查配置后重试", 502)
+        return result
 
 
 def _chat(settings: Settings, system: str, content: str | list[dict[str, object]]) -> str:
     """分别选择图文识别或文字整理模型。"""
-    if not settings.model_available:
+    if not settings.knowledge_ai or not settings.external_available:
         raise LibraryError("尚未启用知识库模型服务", 409)
     selected_model = settings.text_model if isinstance(content, str) else settings.vision_model
     if settings.openai_native:

@@ -90,7 +90,7 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 
 `top_k` 可取 1 至 30。检索模式支持 `keyword`、`tfidf`、`hybrid`、`vector` 和 `semantic`。后两种分别为语义检索和语义混合检索。可按 `discipline`、`status_in`、`kind`、`document_id` 筛选。使用外部模型前请确认[模型配置和数据发送范围](../README.MD#模型与测试)。
 
-模型管理提供 `GET /models/status`、`GET /models/qdrant/status`，以及 `POST /models/text/test`、`POST /models/vision/test`、`POST /models/embedding/test`。远程模型测试使用虚构样例，可能产生费用。
+模型管理提供 `GET /models/status`、`GET /models/qdrant/status`，以及 `POST /models/text/test`、`POST /models/vision/test`、`POST /models/embedding/test`。远程模型测试使用虚构样例，可能产生费用。`guidance` 提示当前输入的处理条件，`probe` 标识固定样例测试的服务类型。业务调用另外核验来源、分级、岗位和版本。每次模型测试在 `GET /governance/calls` 中独立显示目标和结果。
 
 ## 变更与复核
 
@@ -174,7 +174,7 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 
 ## 工程审查与项目授权
 
-接口统一使用 `/api/v1` 前缀。指定数据库建立首位管理员后，工作台通过登录接口取得会话 Cookie。接口从会话读取身份。可用 `X-Data-Level` 声明输入等级，默认 internal。服务端按资料和任务核定实际级别。
+接口统一使用 `/api/v1` 前缀。指定数据库建立首位管理员后，工作台通过登录接口取得会话 Cookie。接口从会话读取身份。可用 `X-Data-Level` 声明输入等级，默认 internal。服务端按资料和任务核定实际级别。工作台生成周报时同步发送当前选定的输入等级，受限时保留本地模板并记录拦截。
 
 | 方法 | 相对路径 | 用途 |
 | --- | --- | --- |
