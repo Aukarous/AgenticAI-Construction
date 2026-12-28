@@ -57,7 +57,7 @@ def create_app(
             queued = [
                 r[0] for r in db.execute("SELECT id FROM check_runs WHERE status='queued'")
             ]
-            # 只迁移旧库，保留调用历史，待处理申请不得变成持久授权。
+            # 只迁移旧库，保留调用历史，旧版待办直接失效。
             if db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='approval_requests'"
             ).fetchone():

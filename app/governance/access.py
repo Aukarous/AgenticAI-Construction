@@ -20,8 +20,6 @@ Level = Literal["public", "internal", "confidential", "restricted"]
 LEVELS = ("public", "internal", "confidential", "restricted")
 CLEARANCE = {"operator": 1, "lead": 1, "commercial": 2, "security": 3, "admin": 3}
 SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS model_authorizations(
-    name TEXT PRIMARY KEY REFERENCES project_members(name), configuration TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS project_members(
     name TEXT PRIMARY KEY, role TEXT NOT NULL, password TEXT NOT NULL, active INTEGER NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS project_sessions(

@@ -209,7 +209,7 @@ def test_import_and_model(tmp_path: Path) -> None:
         knowledge_ai=True,
     )
     with TestClient(create_app(config)) as c:
-        from authorization import accounts, enable
+        from authorization import accounts
 
         accounts(config, c)
         path = CHANGES + "/parse-inputs"
@@ -234,7 +234,6 @@ def test_import_and_model(tmp_path: Path) -> None:
                 request=httpx.Request("POST", config.model_url),
                 json={"choices": [{"message": {"content": "总价 99999999"}}]},
             )
-            enable(c)
             url = start(c, use_model=True)
             model.assert_called_once()
             assert not c.get(url).json()["assessment"]["narrative"]

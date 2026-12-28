@@ -406,7 +406,7 @@ class KnowledgeService:
                     "SELECT id,payload,version_id FROM usable_chunks ORDER BY id"
                 ).fetchall()
             if rows:
-                # 一次授权绑定整批待索引原文，分包只改变传输大小。
+                # 批次检查覆盖整批待索引原文，分包只改变传输大小。
                 texts = [json.loads(row["payload"])["text"][:4000] for row in rows]
                 bind("远程向量", [r["version_id"] for r in rows])
                 hashes = [hashlib.sha256(t.encode()).hexdigest() for t in texts]

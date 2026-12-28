@@ -39,11 +39,3 @@ def classify(client: TestClient, vid: int, level: str = "internal") -> None:
         json={"level": level, "reason": "测试核定"},
     )
     assert result.status_code == 200, result.text
-
-
-def enable(client: TestClient) -> None:
-    """按当前服务配置一次性开启账号的模型调用。"""
-    url = "/api/v1/models/authorization"
-    config = client.get(url).json()["configuration"]
-    result = client.post(url, json={"enabled": True, "configuration": config})
-    assert result.status_code == 200 and result.json()["enabled"], result.text

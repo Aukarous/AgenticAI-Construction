@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
-from authorization import accounts, classify, enable, login
+from authorization import accounts, classify, login
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from test_knowledge import BASE, KB, VERSIONS, pdf, response, upload
@@ -138,7 +138,7 @@ def test_units_and_pdf_evidence(tmp_path: Path) -> None:
         assert c.get(API + "/runs/2/findings").json() == []
 
 
-def test_model_authorization_and_restart(tmp_path: Path) -> None:
+def test_direct_calls_and_restart(tmp_path: Path) -> None:
     """一次配置支持连续调用和重启，账号之间相互隔离。"""
     cfg = Settings(
         tmp_path / "policy.db",
@@ -157,10 +157,8 @@ def test_model_authorization_and_restart(tmp_path: Path) -> None:
             accounts(cfg, c)
             c.post(KB + "/ask", json=q)
             mock.assert_not_called()
+            assert c.get(GOV + "/calls").json()[0]["status"] == "denied"
             classify(c, vid)
-            c.post(KB + "/ask", json=q)
-            mock.assert_not_called()
-            enable(c)
             for _ in range(2):
                 c.post(KB + "/ask", json=q).raise_for_status()
             assert mock.call_count == 2
@@ -169,21 +167,22 @@ def test_model_authorization_and_restart(tmp_path: Path) -> None:
             assert "example.invalid" in records[0]["detail"]["target"]
             login(c, "checker")
             assert c.get(GOV + "/calls").json() == []
-            c.post(KB + "/ask", json=q)
-            assert mock.call_count == 2
+            c.post(KB + "/ask", json=q).raise_for_status()
+            assert mock.call_count == 3
+            assert len(c.get(GOV + "/calls").json()) == 1
         with TestClient(create_app(cfg)) as c:
             login(c, "manager")
             c.post(KB + "/ask", json=q).raise_for_status()
-            assert mock.call_count == 3
+            assert mock.call_count == 4
             classify(c, vid, "restricted")
             c.post(KB + "/ask", json=q)
-            assert mock.call_count == 3
+            assert mock.call_count == 4
             assert c.get(GOV + "/events?source=" + str(vid)).json()
             login(c, "checker")
             assert c.get(BASE + "/documents").status_code == 403
             assert c.get(GOV + "/events").status_code == 403
             assert c.post(BASE + "/knowledge/ask", json=q).status_code == 403
-            assert mock.call_count == 3
+            assert mock.call_count == 4
 
 
 def test_door_instance(tmp_path: Path) -> None:
@@ -219,7 +218,7 @@ def test_door_instance(tmp_path: Path) -> None:
 
 
 def test_disabled_sender(tmp_path: Path) -> None:
-    """账号停用使模型授权失效。"""
+    """停用账号后立即拦截旧会话。"""
     cfg = Settings(
         tmp_path / "deny.db",
         knowledge_ai=True,
@@ -233,23 +232,20 @@ def test_disabled_sender(tmp_path: Path) -> None:
         accounts(cfg, c)
         vid = upload(c, pdf("车库净高 2.20 米")).json()["id"]
         classify(c, vid)
-        c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
+        # 保留另一浏览器的身份，验证停用账号后旧会话无法继续发送。
         login(c, "checker")
-        c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
-        enable(c)
+        old_session = dict(c.cookies)
         login(c, "manager")
         c.post(GOV + "/members/checker/disable").raise_for_status()
-        from app.repository import Repository
-
-        with Repository(cfg).transaction() as db:
-            assert not db.execute(
-                "SELECT 1 FROM model_authorizations WHERE name='checker'"
-            ).fetchone()
+        c.cookies.clear()
+        c.cookies.update(old_session)
+        result = c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
+        assert result.status_code == 401
         mock.assert_not_called()
 
 
-def test_revoke_and_configuration_change(tmp_path: Path) -> None:
-    """新地址不能沿用旧授权，撤销后立即停止发送，历史记录仍可查。"""
+def test_direct_call_after_configuration_change(tmp_path: Path) -> None:
+    """新配置直接生效，状态和记录仅展示服务主机。"""
     from dataclasses import replace
 
     cfg = Settings(
@@ -259,35 +255,34 @@ def test_revoke_and_configuration_change(tmp_path: Path) -> None:
         model_key="test",
         model_url="https://example.invalid",
     )
-    path = BASE + "/models/authorization"
     with TestClient(create_app(cfg)) as c:
         accounts(cfg, c)
-        enable(c)
-        old = c.get(path).json()
-    with TestClient(create_app(replace(cfg, model_url="https://new.invalid"))) as c:
-        login(c, "manager")
-        assert not c.get(path).json()["enabled"]
-        assert (
-            c.post(
-                path, json={"configuration": old["configuration"], "enabled": True}
-            ).status_code
-            == 409
-        )
-        enable(c)
-        config = c.get(path).json()["configuration"]
-        c.post(path, json={"configuration": config, "enabled": False}).raise_for_status()
-        assert not c.get(path).json()["enabled"]
         vid = upload(c, pdf("车库净高 2.20 米")).json()["id"]
         classify(c, vid)
-        with patch("app.knowledge.models.httpx.post") as external:
-            c.post(KB + "/ask", json={"query": "车库净高", "use_model": True})
-            external.assert_not_called()
-        assert c.get(GOV + "/calls").json()[0]["status"] == "denied"
+    updated = replace(cfg, model_url="https://new.invalid/path?token=hidden")
+    with (
+        TestClient(create_app(updated)) as c,
+        patch("app.knowledge.models.httpx.post") as external,
+    ):
+        login(c, "manager")
+        path = BASE + "/models/authorization"
+        assert c.get(path).status_code == 404
+        assert c.post(path, json={"enabled": True}).status_code == 404
+        status = c.get(BASE + "/models/status")
+        assert status.json()["external"] == "new.invalid" and "hidden" not in status.text
+        external.return_value = response(
+            {"choices": [{"message": {"content": "车库净高 2.20 米 [1]"}}]}
+        )
+        c.post(KB + "/ask", json={"query": "车库净高", "use_model": True}).raise_for_status()
+        external.assert_called_once()
+        assert external.call_args.args[0] == updated.model_url
+        history = c.get(GOV + "/calls")
+        assert history.json()[0]["status"] == "success" and "hidden" not in history.text
         assert c.post(GOV + "/approvals/old/resume").status_code == 404
 
 
 def test_migrate_old_requests(tmp_path: Path) -> None:
-    """旧待办不会获得自动授权，历史记录在升级后仍可查询。"""
+    """迁移旧待办时保留历史状态，禁止重放。"""
     from app.repository import Repository
 
     cfg = Settings(tmp_path / "legacy.db")
@@ -301,7 +296,6 @@ def test_migrate_old_requests(tmp_path: Path) -> None:
         )
     with TestClient(create_app(cfg)) as client:
         accounts(cfg, client)
-        assert not client.get(BASE + "/models/authorization").json()["enabled"]
         with repo.transaction() as db:
             assert [
                 r[0] for r in db.execute("SELECT status FROM approval_requests ORDER BY rowid")

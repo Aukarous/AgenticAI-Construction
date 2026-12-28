@@ -301,12 +301,9 @@
   /** @return {Promise<void>} */
   async function modelDialog() {
     const status=await api('/models/status');
-    const grant=await api('/models/authorization');
-    // 仅在配置时说明发送范围，业务入口直接执行所选操作。
-    const targets=[['外部',grant.external],['私有',grant.private],['向量',grant.vector]]
+    // 配置只读，业务请求由服务端按资料等级选择可用服务。
+    const targets=[['外部',status.external],['私有',status.private],['向量',status.vector]]
       .filter(([,host])=>host).map(([type,host])=>type+' · '+safe(host)).join('、');
-    const configured=grant.signed_in && (targets||grant.enabled);
-    const label=grant.enabled?'撤销授权':'授权当前配置';
     show('模型管理',`<div class="kb-form">
       <p>文本模型 · ${safe(status.text.name)} · ${status.text.configured?'已配置':'未配置'}
         <button class="kb-link" data-k="test-text">测试</button></p>
@@ -316,24 +313,8 @@
         <button class="kb-link" data-k="test-embedding">测试</button></p>
       <p>向量数据库 · Qdrant 本地模式 · ${status.qdrant.configured?'已启用':'未启用'}</p>
       <p>文本和图文模型测试会发送虚构样例并可能产生费用。</p>
-      <h3>当前账号 · ${grant.enabled?'已授权':'未授权'}</h3>
-      <p>目标服务 · ${targets||'暂无远程服务'}${grant.vector?' · '+safe(grant.vector_model):''}</p>
-      <p>授权后，问答、扫描识别、参数提取、报告和远程向量任务会直接发送符合分级要求的内容，可能产生费用。内部资料${grant.internal_external?'可发往外部服务':'限本地或私有服务'}。本地检索和向量计算可直接使用。</p>
-      ${configured?`<button class="btn ${grant.enabled?'':'primary'}" data-k="authorize-model">${label}</button>`:grant.signed_in?'请先配置模型服务':'请先登录项目账号'}</div>`);
-    const toggle=content.querySelector('[data-k="authorize-model"]');
-    if(toggle) toggle.onclick=async event=>{
-      event.stopPropagation();
-      toggle.disabled=true;
-      try {
-        await api('/models/authorization','POST',{configuration:grant.configuration,enabled:!grant.enabled});
-        await modelDialog();
-      } catch(error) {
-        toggle.disabled=false;
-        const warning=document.createElement('p');
-        warning.textContent=error.message;
-        content.prepend(warning);
-      }
-    };
+      <p>目标服务 · ${targets||'暂无远程服务'}${status.vector?' · '+safe(status.vector_model):''}</p>
+      <p>模型配置并启用后可直接调用。发送前会自动检查资料等级和版本，内部资料${status.internal_external?'允许发送到外部服务':'仅限本地或私有服务'}。受限资料仅在本机处理。</p></div>`);
   }
 
   /** @param {number} chunk @param {number} offset @return {Promise<void>} */

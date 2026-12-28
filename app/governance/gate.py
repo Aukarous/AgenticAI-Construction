@@ -1,4 +1,4 @@
-"""在出站边界重新检查项目身份、来源快照和模型配置授权。"""
+"""在出站边界重新检查项目身份、来源快照和资料外发策略。"""
 
 import json
 import secrets
@@ -21,39 +21,6 @@ origin: ContextVar[tuple[str, tuple[int, ...], str]] = ContextVar(
 )
 batch_verified: ContextVar[str] = ContextVar("batch_verified", default="")
 session: ContextVar[str] = ContextVar("session", default="")
-
-
-def configuration(settings: Settings) -> str:
-    """绑定实际目标、模型及内部资料策略，凭据轮换无需重复授权。"""
-    return digest(
-        json.dumps(
-            [
-                settings.model_url,
-                settings.text_model,
-                settings.vision_model,
-                settings.model_available,
-                settings.summary_ai,
-                settings.openai_native,
-                settings.internal_external,
-                settings.private_url,
-                bool(settings.private_key),
-                settings.local_embedding,
-                settings.embedding_url,
-                settings.embedding_model,
-                bool(settings.embedding_key),
-            ]
-        )
-    )
-
-
-def authorized(db: sqlite3.Connection, settings: Settings) -> bool:
-    """授权仅对当前账号和当前配置生效。"""
-    return bool(
-        db.execute(
-            "SELECT 1 FROM model_authorizations WHERE name=? AND configuration=?",
-            (actor.get(), configuration(settings)),
-        ).fetchone()
-    )
 
 
 def bind(purpose: str, versions: list[int], extra: str = "") -> None:
@@ -115,7 +82,7 @@ def route(settings: Settings, level: str, purpose: str) -> str:
 def authorize(
     settings: Settings, purpose: str, model: str, payload: object, versions: list[int]
 ) -> tuple[str, str]:
-    """每次发送前自动检查当前配置授权、会话和来源。"""
+    """每次发送前自动检查资料分级、会话和来源。"""
     repo = Repository(settings)
     user = actor.get()
     declared, why = scope.get()
@@ -208,8 +175,6 @@ def authorize(
             blocked = "当前岗位不能请求专业建议"
         elif destination == "local":
             blocked = "资料限本机处理或缺少合规服务，已阻止发送"
-        elif not authorized(db, settings):
-            blocked = "请先在项目资料的「模型管理」授权当前模型配置"
         if blocked:
             state = "denied"
             detail["reason"] = blocked

@@ -373,7 +373,7 @@ def test_review_desk(site: str, width: int) -> None:
     indirect=True,
 )
 def test_review_login(site: str, tmp_path: Path) -> None:
-    """初始化后从登录、分级、模型配置授权到退出，验证浏览器会话与实际权限。"""
+    """初始化后从登录、分级、查看模型配置到退出，验证浏览器会话与实际权限。"""
     from unittest.mock import patch
 
     from playwright.sync_api import expect, sync_playwright
@@ -419,14 +419,14 @@ def test_review_login(site: str, tmp_path: Path) -> None:
         level.locator("button").click()
         expect(level).to_contain_text("内部")
         expect(level).not_to_contain_text("待分级")
-        # 在模型管理授权一次，关闭窗口后连续提问均直接返回。
+        # 查看模型管理后可直接提问，并能查到两次调用结果。
         desk.locator("[data-r=close]").click()
         page.locator('.nav [data-page="docs"]').click()
         page.locator('[data-k="models"]').click()
         dialog = page.locator("#detail")
         expect(dialog).to_contain_text("example.invalid")
-        dialog.locator('[data-k="authorize-model"]').click()
-        expect(dialog).to_contain_text("撤销授权")
+        expect(dialog.locator('[data-k="authorize-model"]')).to_have_count(0)
+        expect(dialog).to_contain_text("配置并启用后可直接调用")
         page.keyboard.press("Escape")
         with patch("app.knowledge.models.httpx.post") as outbound:
             outbound.return_value = response(
@@ -447,13 +447,6 @@ def test_review_login(site: str, tmp_path: Path) -> None:
             expect(desk).to_contain_text("example.invalid")
             expect(desk.get_by_text("已完成", exact=True)).to_have_count(2)
             expect(desk.locator("[data-r=approve]")).to_have_count(0)
-            desk.locator("[data-r=close]").click()
-            page.locator('[data-k="models"]').click()
-            dialog.locator('[data-k="authorize-model"]').click()
-            expect(dialog).to_contain_text("未授权")
-            expect(dialog.locator('[data-k="authorize-model"]')).to_have_text("授权当前配置")
-            page.keyboard.press("Escape")
-            page.locator(".person").click()
         desk.locator("[data-r=access]").click()
         with page.expect_navigation():
             desk.locator("[data-r=logout]").click()

@@ -190,10 +190,9 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 | POST | `/governance/login`、`logout` | 登录或注销 |
 | GET | `/governance/me`、`sources`、`calls`、`events` | 取得会话、资料分级、本人模型调用记录和审计记录 |
 | GET / POST | `/governance/members` | 管理员查阅或新增成员 |
-| POST | `/governance/members/{name}/disable` | 停用会话并撤销模型授权 |
+| POST | `/governance/members/{name}/disable` | 停用成员并注销全部会话 |
 | PATCH | `/document-versions/{id}/classification` | 提交 level 和 reason，后续调用自动检查新等级 |
-| GET | `/models/authorization` | 查询当前账号授权、服务主机及配置摘要 |
-| POST | `/models/authorization` | 提交配置摘要 configuration 和布尔值 enabled，开启或撤销本人授权 |
+| GET | `/models/status` | 查看模型启用状态、目标服务主机和内部资料外发策略 |
 
 提交审查示例使用已核验的版本 12 和规则 1。返回 202 后用返回的 id 查询执行状态。原件缺失、版本过期或证据不匹配时查看任务错误，修正输入后重新发起。
 
@@ -203,4 +202,4 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 
 复查时提交原任务编号 parent 和更新后的版本编号。复核关闭时提供 action、reason 和关联复查编号 child。
 
-授权绑定当前账号与模型配置，持久保存在项目数据库。配置摘要变化时，旧页面提交授权返回 409。每次调用自动检查会话、业务权限、资料等级和版本。调用记录按时间倒序返回最近 200 条，包含用途、目标服务、来源版本和结果。
+模型配置并启用后直接调用。服务端逐次检查会话、业务权限、资料等级和版本。个人调用记录按时间倒序返回最近 200 条，包含用途、目标服务、来源版本和结果。

@@ -276,7 +276,7 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
         TestClient(create_app(config)) as session,
         patch("app.knowledge.models.httpx.post") as send,
     ):
-        from authorization import accounts, classify, enable
+        from authorization import accounts, classify
 
         accounts(config, session)
         classify(session, upload(session, pdf("车库净高为 2.20 米")).json()["id"])
@@ -286,10 +286,8 @@ def test_optional_models_and_embeddings(tmp_path: Path) -> None:
             {"choices": [{"message": {"content": "车库净高为 2.20 米 [1]"}}]}
         )
 
-        enable(session)
-
         def ask() -> httpx.Response:
-            """连续调用共用配置授权。"""
+            """配置启用后可连续调用。"""
             return session.post(KB + "/ask", json={"query": "车库", "use_model": True})
 
         result = ask().json()

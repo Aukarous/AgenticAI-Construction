@@ -36,7 +36,7 @@ class Settings:
 
     @property
     def model_available(self) -> bool:
-        """知识问答与扫描页识别需要独立授权，不继承周报的默认行为。"""
+        """知识问答与扫描页识别需要单独启用，不继承周报的默认行为。"""
         return self.knowledge_ai and bool(self.model_url and self.model_key)
 
     @property

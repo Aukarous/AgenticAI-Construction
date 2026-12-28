@@ -114,7 +114,7 @@ def _chat(settings: Settings, system: str, content: str | list[dict[str, object]
 
 
 def recognize(settings: Settings, image: bytes) -> str:
-    """仅发送用户授权的无文本页，无法辨认时留空交给人工。"""
+    """仅发送选定的无文本页，无法辨认时留空交给人工。"""
     url = "data:image/png;base64," + base64.b64encode(image).decode("ascii")
     return chat(
         settings,

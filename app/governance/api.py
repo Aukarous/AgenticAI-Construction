@@ -208,7 +208,7 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
 
     @router.post("/governance/members/{name}/disable")
     def disable(name: str) -> dict[str, bool]:
-        """停用成员的全部会话及未使用授权。"""
+        """停用成员并撤销全部会话。"""
         with repo.transaction(write=True) as db:
             require(db, "admin")
             if (
@@ -219,8 +219,7 @@ def install(api: FastAPI, repo: Repository) -> APIRouter:
             ):
                 raise LibraryError("不能停用自己或未知成员", 409)
             db.execute("DELETE FROM project_sessions WHERE name=?", (name,))
-            db.execute("DELETE FROM model_authorizations WHERE name=?", (name,))
-            audit(db, "停用", name, "会话及模型授权已撤销")
+            audit(db, "停用", name, "会话已撤销")
         return {"ok": True}
 
     @router.patch("/document-versions/{vid}/classification")

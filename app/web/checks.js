@@ -1,9 +1,9 @@
-/** @fileoverview 工程审查与资料授权。界面只选择业务范围，最终身份在服务端取得。 */
+/** @fileoverview 工程审查与资料分级。界面只选择业务范围，最终身份在服务端取得。 */
 (() => {
   'use strict';
   const panel=document.createElement('dialog');
   panel.id='review-desk';
-  panel.setAttribute('aria-label','工程审查与授权');
+  panel.setAttribute('aria-label','工程审查与分级');
   panel.innerHTML='<div class="rd-head rd-line"><strong>工程审查</strong><button class="btn" data-r="close">关闭</button></div><div id="rd-error" hidden role="alert"></div><div id="rd-body"></div>';
   document.body.append(panel);
   const inside=sel=>panel.querySelector(sel);
@@ -279,7 +279,7 @@
       inside('input[name=name]').focus();
     }else if(key==='remove'){facts.splice(Number(id),1);button.parentNode.remove();inside('#rd-facts').querySelectorAll('button').forEach((b,i)=>b.dataset.id=i);}
     else if(key==='logout'){await api(gov+'logout','POST');location.reload();}
-    else if(key==='disable'&&confirm('停用该账号并撤销模型授权？')){await api(gov+'members/'+encodeURIComponent(id)+'/disable','POST');await open('access');}
+    else if(key==='disable'&&confirm('停用该账号并注销其全部会话？')){await api(gov+'members/'+encodeURIComponent(id)+'/disable','POST');await open('access');}
     else if(key==='retry'){const r=await api(checks+'runs/'+id+'/retry','POST');await open('runs',r.id);}
     else if(key==='export'){
       const data=await api(checks+'runs/'+id+'/export');
@@ -315,7 +315,7 @@
   const account=document.querySelector('.person');
   if(account){
     account.querySelector('.demo-mark')?.remove();
-    account.title='项目账号与授权';
+    account.title='项目账号与分级';
     account.setAttribute('aria-label',account.title);
     api(gov+'me').then(u=>{
       const avatar=account.querySelector('.avatar');

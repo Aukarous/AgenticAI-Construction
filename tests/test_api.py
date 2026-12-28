@@ -248,7 +248,7 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
         model_key="test",
     )
     with TestClient(create_app(settings)) as client, patch("app.llm.httpx.post") as send:
-        from authorization import accounts, enable
+        from authorization import accounts
 
         accounts(settings, client)
         client.post(BASE + "/import", json={"issues": [issue(description="机密资料")]})
@@ -265,9 +265,6 @@ def test_model_is_optional_and_only_receives_totals(tmp_path: Path) -> None:
                 ]
             },
         )
-        client.post(REPORTS, json=REQUEST)
-        send.assert_not_called()
-        enable(client)
         result = client.post(REPORTS, json={**REQUEST, "request": "整理内部纪要"}).json()[
             "result"
         ]
