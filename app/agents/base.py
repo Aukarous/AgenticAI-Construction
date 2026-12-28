@@ -21,7 +21,22 @@ class Specialist(ABC):
 
     def run(self, context: Context) -> Finding:
         """补充申报版本与人工选择的资料，不将任意搜索命中视为已核实参数。"""
-        result = self.analyze(context)
+        # 已绑定的明细即使缺项也有优先权，防止手填参数掩盖缺价或缺证。
+        entry = context.analyses.get(self.key)
+        if entry:
+            result = self.finding(
+                entry.summary,
+                "补齐缺项后按新版本复算。"
+                if entry.missing
+                else "在测算明细中核对原始依据与计算口径。",
+                sources=[f"测算 #{entry.id} · {entry.name} · 规则 {entry.version}"],
+                missing=entry.missing,
+                risks=entry.risks,
+                favorable=entry.favorable,
+                metrics={"测算编号": entry.id},
+            )
+        else:
+            result = self.analyze(context)
         result.sources.insert(0, f"变更申请 #{context.change_id} · 第 {context.revision} 版")
         for doc in context.documents:
             if doc.agent in (None, self.key):

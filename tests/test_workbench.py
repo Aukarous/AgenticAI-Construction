@@ -638,3 +638,227 @@ def test_review_login(site: str, tmp_path: Path) -> None:
             desk.locator("[data-r=logout]").click()
         expect(desk.locator("[data-form=login]")).to_be_visible()
         browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_analysis_workbench(site: str, width: int) -> None:
+    """从服务卡片录入两版、补价、复算、回看导出，并将快照写入审查。"""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 880})
+        page.set_default_timeout(6000)
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(site)
+        page.locator(".tile").filter(has_text="造价分析").click()
+        page.locator('[data-measure="cost"]').click()
+        panel = page.locator("#ledger")
+
+        def click(label: str) -> None:
+            """按可见名称点击，避免依赖布局顺序。"""
+            panel.get_by_role("button", name=label, exact=True).click()
+
+        click("新建清单")
+        for section, fields in {
+            "#lg-head": {"name": "入口构件", "area": "100"},
+            "lines": {
+                "spec": "板材",
+                "basis": "净重",
+                "code": "P1",
+                "component": "面板",
+                "quantity": "100",
+                "source": "图纸 A",
+                "factor_id": "F",
+            },
+            "rates": {
+                "spec": "板材",
+                "basis": "净重",
+                "quoted": "2026-02-03",
+                "source": "报价依据 A",
+            },
+            "required": {"component": "面板"},
+            "factors": {
+                "factor_id": "F",
+                "component": "面板",
+                "value": "0.5",
+                "source": "声明 A",
+            },
+        }.items():
+            if section.startswith("#"):
+                group = panel.locator(section)
+            else:
+                if section != "lines":
+                    panel.locator(f'[data-led="add"][data-id="{section}"]').click()
+                group = panel.locator(f'[data-list="{section}"]')
+                if section != "required":
+                    group.locator('[name="unit"]').select_option("kg")
+            for field, value in fields.items():
+                group.locator(f'[name="{field}"]').fill(value)
+        click("保存清单新版本")
+        click("计算造价")
+        expect(panel).to_contain_text("未匹配单价")
+        click("修订清单")
+        panel.locator('[name="price"]').fill("200")
+        click("保存清单新版本")
+        click("补录依据")
+        panel.locator('[name="quantity"]').fill("120")
+        panel.locator('[name="price"]').fill("210")
+        click("保存清单新版本")
+        panel.locator("#lg-base").select_option("3")
+        click("计算造价")
+        expect(panel).to_contain_text("5200.00")
+        expect(panel).to_contain_text("1200.00")
+        click("重新测算")
+        panel.locator("#lg-base").select_option("3")
+        click("核算隐含碳")
+        expect(panel).to_contain_text("60.0")
+        assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth")
+        click("关闭测算")
+        page.keyboard.press("Escape")
+        page.reload()
+        page.locator(".tile").filter(has_text="造价分析").click()
+        page.locator('[data-measure="cost"]').click()
+        click("测算记录")
+        panel.locator(".lg-line").filter(has_text="#5 ·").get_by_role("button").click()
+        with page.expect_download() as download:
+            panel.get_by_text("导出 JSON").click()
+        assert (
+            json.loads(download.value.path().read_text(encoding="utf8"))["data"]["result"][
+                "delta"
+            ]
+            == "5200.00"
+        )
+        click("关闭测算")
+        page.locator('[data-specialist="cost"]').click()
+        form = page.locator("#dc-create")
+        for field, value in dict(
+            title="清单复核", zone="一区", requested_by="林工", option_a="甲", option_b="乙"
+        ).items():
+            form.locator(f'[name="{field}"]').fill(value)
+        form.locator("#dc-analyses summary").click()
+        form.locator('[name="analysis"]').first.select_option("5")
+        form.locator('[value="run"]').click()
+        expect(page.locator('[data-result="cost"]')).to_contain_text("5200", timeout=30000)
+        page.locator('[data-result="cost"] summary').click()
+        page.locator('[data-analysis="5"]').click()
+        expect(panel).to_contain_text("报价依据 A")
+        assert not errors
+        browser.close()
+
+
+def test_supplier_workbench(site: str) -> None:
+    """真实录入独立采购包和报价，核实入围、修订及历史回读。"""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page()
+        page.set_default_timeout(7000)
+        page.goto(site)
+        page.locator(".tile").filter(has_text="采购评估").click()
+        page.locator('[data-measure="procurement"]').click()
+        panel = page.locator("#ledger")
+        panel.get_by_text("新建采购包").click()
+        for k, v in dict(
+            name="装配板", quantity="100", budget="500", weeks="8", scope="含包装"
+        ).items():
+            panel.locator(f'#lg-head [name="{k}"]').fill(v)
+        panel.get_by_text("保存采购包").click()
+        for k, v in dict(
+            vendor="甲厂",
+            price="8",
+            weeks="6",
+            carbon="10",
+            carbon_ref="环境声明",
+            review_ref="同范围",
+            quote_ref="询价单",
+            reliability="4",
+            supply="2",
+        ).items():
+            panel.locator(f'#lg-bids [name="{k}"]').fill(v)
+        panel.locator('[name="accepted"]').check()
+        panel.get_by_text("另存报价版本").click()
+        panel.locator('[data-led="score"]').click()
+        expect(panel).to_contain_text("超预算")
+        panel.get_by_text("修订报价").click()
+        panel.locator('[name="price"]').fill("4")
+        panel.get_by_text("另存报价版本").click()
+        panel.locator('[data-led="score"]').click()
+        expect(panel).to_contain_text("首位：甲厂")
+        panel.get_by_text("测算记录").click()
+        expect(panel.locator('[data-led="report"]')).to_have_count(2)
+        panel.locator('[data-led="report"]').last.click()
+        expect(panel).to_contain_text("超预算")
+        browser.close()
+
+
+def test_estimate_import_and_link(site: str) -> None:
+    """下载真实清单模板，预览、保存，再从采购界面复用该行的数量与依据。"""
+    from datetime import date
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page()
+        page.set_default_timeout(7000)
+        page.goto(site)
+        page.locator(".tile").filter(has_text="可持续性分析").click()
+        page.locator('[data-measure="sustainability"]').click()
+        panel = page.locator("#ledger")
+        panel.get_by_text("新建清单").click()
+        with page.expect_download() as download:
+            panel.get_by_text("下载 Excel 模板").click()
+        wb = load_workbook(BytesIO(download.value.path().read_bytes()))
+        key = dict(spec="格栅", basis="净量", unit="kg")
+        for name, values in {
+            "方案": dict(name="遮阳板清单"),
+            "清单": dict(
+                **key, code="S1", component="格栅", quantity=50, source="材料表", factor_id="F1"
+            ),
+            "单价": dict(**key, price=25, quoted=date(2026, 1, 1), source="询价单"),
+            "因子": dict(factor_id="F1", component="格栅", unit="kg", value=2, source="声明"),
+            "必需构件": dict(component="格栅"),
+        }.items():
+            ws = wb[name]
+            ws.append([values.get(cell.value) for cell in ws[1]])
+        second = dict(
+            **key, code="S2", component="格栅", quantity=10, source="材料表", factor_id="F1"
+        )
+        sheet = wb["清单"]
+        sheet.append([second.get(cell.value) for cell in sheet[1]])
+        buf = BytesIO()
+        wb.save(buf)
+        panel.locator("[data-upload]").set_input_files(
+            {
+                "name": "input.xlsx",
+                "mimeType": "application/octet-stream",
+                "buffer": buf.getvalue(),
+            }
+        )
+        expect(panel.locator("#lg-note")).to_contain_text("预览")
+        expect(panel.locator('[role="alert"]')).to_be_empty()
+        expect(panel.locator('[name="quoted"]')).to_have_value("2026-01-01")
+        panel.get_by_text("保存清单新版本").click()
+        panel.get_by_text("核算隐含碳", exact=True).click()
+        expect(panel.locator(".lg-summary")).to_contain_text("120")
+        panel.get_by_text("采购评估", exact=True).click()
+        panel.get_by_text("新建采购包").click()
+        panel.locator("#lg-link").select_option("1")
+        panel.locator("#lg-line").select_option("S1")
+        expect(panel.locator("#lg-reference")).to_contain_text("1250.00")
+        expect(panel.locator("#lg-reference")).to_contain_text("声明")
+        expect(panel.locator('[name="quantity"]')).to_have_value("50")
+        control = panel.locator('[name="budget"]')
+        expect(control).to_have_value("1250.00")
+        panel.locator("#lg-line").select_option("S2")
+        expect(control).to_have_value("250.00")
+        control.fill("400")
+        panel.locator("#lg-line").select_option("S1")
+        expect(panel.locator("#lg-reference")).to_contain_text("1250.00")
+        expect(control).to_have_value("400")
+        browser.close()

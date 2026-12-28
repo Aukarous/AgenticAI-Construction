@@ -20,6 +20,8 @@ from app.changes.schemas import (
     Run,
     RunHeader,
 )
+from app.estimates.repository import SCHEMA as LEDGER_SCHEMA
+from app.estimates.repository import freeze
 from app.knowledge.repository import now
 from app.repository import Repository
 from app.schemas import Issue
@@ -138,7 +140,7 @@ class ChangeStore:
     def initialize(self) -> list[str]:
         """只追加业务表，返回需要恢复的进行中批次。"""
         with self.project.transaction(write=True) as db:
-            for sql in SCHEMA:
+            for sql in (*SCHEMA, *LEDGER_SCHEMA):
                 db.execute(sql)
             return [
                 r[0]
@@ -177,6 +179,7 @@ class ChangeStore:
         with self.project.transaction(write=True) as db:
             if change_id is not None:
                 unlocked(application(db, change_id), revision)
+            freeze(db, change.analysis_ids, change_id, change.specialists)
             resolve(db, self.database, change.documents, date.today())
             if change_id is None:
                 change_id = db.execute(
@@ -216,6 +219,7 @@ class ChangeStore:
             from app.checks.service import issues_for_change
 
             ctx = Context(
+                analyses=freeze(db, change.analysis_ids, change_id, agents),
                 checks=issues_for_change(db, self.project, change_id),
                 change_id=change_id,
                 revision=detail.revision,

@@ -11,7 +11,7 @@ class CostAgent(Specialist):
     key = "cost"
     name = "造价分析"
     role = "商务负责人"
-    capability = "按面积和单价计算两方案总价、差额和变化率，提示未确认报价。"
+    capability = "按清单核算造价、拆分量价差异并追踪未定价项，也可按面积与单价快速比较。"
     tool = "同面积造价比较"
 
     def analyze(self, context: Context) -> Finding:

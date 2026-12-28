@@ -11,7 +11,7 @@ class ProcurementAgent(Specialist):
     key = "procurement"
     name = "采购评估"
     role = "采购负责人"
-    capability = "比较候选供应商交期、供应确认状态与采购风险。"
+    capability = "核对采购范围、预算、交期和碳排依据，比较供应商报价与五项得分。"
     tool = "供应台账与基准交期比较"
 
     def analyze(self, context: Context) -> Finding:

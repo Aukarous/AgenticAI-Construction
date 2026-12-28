@@ -23,8 +23,8 @@
   // 移除离线任务。服务加载失败时也不能用演示结果代替项目记录。
   tasks.length=0;
   const agentViews={
-    bim:[1,'协调问题与空间核对'],cost:[2,'单价与总价比较'],procurement:[3,'供应商交期与产能'],
-    operations:[5,'维护与更换条件'],sustainability:[2,'隐含碳与使用寿命'],planning_risk:[0,'规划申报影响核对']
+    bim:[1,'协调问题与空间核对'],cost:[2,'造价台账与量价差分析'],procurement:[3,'采购评估与供应商比选'],
+    operations:[5,'维护与更换条件'],sustainability:[2,'隐含碳核算与方案比较'],planning_risk:[0,'规划申报影响核对']
   };
   const templates=agents.map(a=>({...a}));
   const draw=window.art;
@@ -120,10 +120,13 @@
     const profile=agents[index];
     const expert=experts.find(e=>e.key===profile.service);
     const rows=tasks.filter(t=>t.raw.agents.includes(expert.key));
+    const ledgerTitle={cost:'造价台账',sustainability:'隐含碳核算',procurement:'采购评估'}[expert.key];
     show(expert.name,`${art(index,'profile')}<p>${safe(expert.capability)}</p>
       <p class="muted">专业复核 · ${safe(expert.role)}</p><h3>相关协作 · ${rows.length}</h3>
       ${rows.map(t=>`<button class="docbutton" data-change="${t.id}">${safe(t.name)} · ${labels[t.raw.status]}</button>`).join('')}
-      <div class="bottom"><button class="btn primary" data-specialist="${expert.key}">发起专项分析</button></div>`);
+      <div class="bottom">
+      ${ledgerTitle?`<button class="btn" data-measure="${expert.key}">${ledgerTitle}</button>`:''}
+      <button class="btn primary" data-specialist="${expert.key}">发起专项分析</button></div>`);
   };
   /** @param {string} name @param {string} label @param {string|number} [value]
    * @param {string} [attrs] @return {string} */
@@ -235,6 +238,7 @@
       <div class="dc-experts">${experts.map(e=>`<label title="${safe(e.capability)}"><input name="specialist" type="checkbox" value="${e.key}" ${!keys.length||keys.includes(e.key)?'checked':''}> ${safe(e.name)}</label>`).join('')}</div>
       <div class="dc-row"><h3>专业数据</h3><label class="kb-link">导入 JSON / Excel<input type="file" accept=".json,.xlsx" hidden id="dc-file"></label></div>
       <p class="kb-hint" id="dc-import-note">缺项将在审查中列出。导入会替换下方专业数据，保存后生效。</p>
+      <div id="dc-analyses"></div>
       <div id="dc-params">${parameters(v.inputs||{})}</div>
       <details class="dc-block" ${refs.length?'open':''}><summary>关联项目资料</summary>
         <div id="dc-picked"></div><div class="kb-line kb-controls">
@@ -248,6 +252,7 @@
       <div class="bottom"><button type="submit" value="save" class="btn">保存草稿</button>
       <button type="submit" value="run" class="btn primary">启动协同分析</button></div></form>`);
     const form=document.getElementById('dc-create');
+    const choices=window.ledgerChoices(form,v.analysis_ids||[],item?.id);
     form.elements.execution.value=v.parallel===false?'serial':'parallel';
     const warning=form.querySelector('.error');
     const params=form.querySelector('#dc-params');
@@ -280,11 +285,12 @@
     },true);
     form.onsubmit=async event=>{
       event.preventDefault();
+      await choices;
       const data=new FormData(form);
       const selected=data.getAll('specialist');
       const launch=event.submitter?.value==='run';
       if (!selected.length){warning.textContent='至少选择一个专业。';return;}
-      const change={inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
+      const change={analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
         parallel:data.get('execution')==='parallel',
         documents:refs.map(({chunk_id,excerpt_start,agent})=>({chunk_id,excerpt_start,agent}))};
       for(const name of ['title','zone','requested_by','option_a','option_b','reason']) change[name]=data.get(name);
@@ -338,6 +344,7 @@
         const f=run.findings[key];
         if(!f) return `<div class="dc-row"><b>${safe(nameOf(key))}</b><small data-wait="${key}">${run.error?'未完成':'分析中'}</small></div>`;
         return `<details class="dc-block" data-result="${key}"><summary>${safe(f.agent)}　<small class="dc-tone ${f.confidence}">${confidence[f.confidence]}置信度</small></summary>
+          ${ctx.analyses?.[key]?`<button class="kb-link" data-analysis="${Number(ctx.analyses[key].id)}">查看测算 #${Number(ctx.analyses[key].id)} · 原始依据</button>`:''}
           <p>${safe(f.finding)}</p>${group('风险',f.risks)}${group('待补证据',f.missing)}${group('假设',f.assumptions)}${group('依据',f.sources)}
           <p>${safe(f.recommended_action)}</p><small>复核角色 · ${safe(f.reviewer_role)}</small></details>`;
       }).join('')}

@@ -16,6 +16,7 @@ from app.changes.api import change_router
 from app.changes.schemas import ChangeError
 from app.changes.service import ChangeService
 from app.core import ROOT, Settings
+from app.estimates.api import ledger_router
 from app.knowledge.api import knowledge_router
 from app.knowledge.schemas import LibraryError
 from app.models.api import model_router
@@ -137,6 +138,8 @@ def create_app(
             '<script defer src="/workbench/knowledge.js"></script>'
             '<link rel="stylesheet" href="/workbench/changes.css">'
             '<script defer src="/workbench/changes.js"></script>'
+            '<link rel="stylesheet" href="/workbench/ledger.css">'
+            '<script defer src="/workbench/ledger.js"></script>'
             '<link rel="stylesheet" href="/workbench/checks.css">'
             '<script defer src="/workbench/checks.js"></script>'
         )
@@ -246,6 +249,7 @@ def create_app(
     router.include_router(knowledge_router(repository))
     router.include_router(model_router(config))
     router.include_router(change_router(changes))
+    router.include_router(ledger_router(repository))
     from app.checks.api import router_for
     from app.governance.api import install
 

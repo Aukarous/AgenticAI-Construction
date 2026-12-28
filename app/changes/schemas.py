@@ -78,6 +78,9 @@ class Change(Record):
     high_risk: bool = False
     specialists: list[AgentKey] | None = Field(default=None, min_length=1, max_length=30)
     parallel: bool = True
+    analysis_ids: list[Annotated[int, Field(gt=0, le=9007199254740991)]] = Field(
+        default_factory=list, max_length=3
+    )
     inputs: Inputs = Field(default_factory=Inputs)
     documents: list[Reference] = Field(default_factory=list, max_length=40)
 
@@ -108,6 +111,18 @@ class Source(Evidence):
     agent: str | None = None
 
 
+class AnalysisReference(Record):
+    """变更启动时冻结的结论及原始记录定位，不接受前端自行填写。"""
+
+    id: int
+    name: str
+    version: str
+    summary: str
+    missing: list[str]
+    risks: list[str]
+    favorable: bool
+
+
 class Context(Record):
     """单次分析的只读数据边界，不向智能体传入数据库连接或密钥。"""
 
@@ -120,6 +135,7 @@ class Context(Record):
     use_model: bool
     issues: list[Issue]
     documents: list[Source]
+    analyses: dict[str, AnalysisReference] = Field(default_factory=dict)
     checks: list[str] = Field(default_factory=list)
 
 

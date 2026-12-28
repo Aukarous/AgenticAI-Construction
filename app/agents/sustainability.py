@@ -11,7 +11,7 @@ class SustainabilityAgent(Specialist):
     key = "sustainability"
     name = "可持续性分析"
     role = "可持续性顾问"
-    capability = "比较单位面积隐含碳和使用寿命，列出产品环境声明缺口。"
+    capability = "按构件核算隐含碳，比较方案排放与单位面积指标，追溯碳因子和产品声明。"
     tool = "碳因子和寿命比较"
 
     def analyze(self, context: Context) -> Finding:
