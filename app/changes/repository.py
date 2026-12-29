@@ -20,6 +20,7 @@ from app.changes.schemas import (
     Run,
     RunHeader,
 )
+from app.design.history import planning
 from app.estimates.repository import SCHEMA as LEDGER_SCHEMA
 from app.estimates.repository import freeze
 from app.inspections.service import evidence
@@ -179,7 +180,27 @@ class ChangeStore:
         select(change.specialists)
         with self.project.transaction(write=True) as db:
             if change_id is not None:
-                unlocked(application(db, change_id), revision)
+                existing = application(db, change_id)
+                unlocked(existing, revision)
+                if existing.change.design_id != change.design_id:
+                    raise ChangeError("请保留原始比选依据")
+                if change.design_id and (
+                    existing.change.option_a,
+                    existing.change.option_b,
+                    existing.change.zone,
+                ) != (change.option_a, change.option_b, change.zone):
+                    raise ChangeError("请从方案比选重新创建对应方向的草稿")
+            if (
+                change.design_id
+                and change.specialists is not None
+                and "planning_risk" not in change.specialists
+            ):
+                raise ChangeError("体量变更请保留规划风险专业")
+            if change.design_id is not None:
+                from app.estimates.repository import fetch
+
+                if fetch(db, change.design_id, "direction")["change_id"] != change_id:
+                    raise ChangeError("比选记录不属于本申请")
             freeze(db, change.analysis_ids, change_id, change.specialists)
             evidence(db, change.report_refs, change.issue_refs, change.zone, date.today())
             resolve(db, self.database, change.documents, date.today())
@@ -216,6 +237,8 @@ class ChangeStore:
                 )
             ]
             docs = resolve(db, self.database, change.documents, today)
+            if change.design_id and "planning_risk" not in agents:
+                raise ChangeError("体量变更需核对已绑定的规划依据")
             if any(d.agent and d.agent not in agents for d in docs):
                 raise ChangeError("所选资料包含未参与审查的专业，请调整专业或资料")
             from app.checks.service import issues_for_change
@@ -224,7 +247,8 @@ class ChangeStore:
                 site_evidence=evidence(
                     db, change.report_refs, change.issue_refs, change.zone, today
                 ),
-                analyses=freeze(db, change.analysis_ids, change_id, agents),
+                analyses=freeze(db, change.analysis_ids, change_id, agents)
+                | planning(db, self.project, change.design_id, agents),
                 checks=issues_for_change(db, self.project, change_id),
                 change_id=change_id,
                 revision=detail.revision,
@@ -306,6 +330,13 @@ class ChangeStore:
                     != run.context.checks
                 ):
                     raise ChangeError("关联的工程发现已变化，请重新审查", 409)
+                if run.context.change.design_id:
+                    frozen = run.context.analyses.get("planning_risk")
+                    latest_plan = planning(
+                        db, self.project, run.context.change.design_id, None
+                    )["planning_risk"]
+                    if frozen is None or frozen != latest_plan:
+                        raise ChangeError("方案比选依据已变化或缺少规划结论，请复算后再审", 409)
                 latest = resolve(db, self.database, run.context.change.documents, date.today())
                 if latest != run.context.documents:
                     raise ChangeError("依据发生变化，请退回并重新分析", 409)

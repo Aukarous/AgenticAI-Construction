@@ -125,6 +125,7 @@
       <p class="muted">专业复核 · ${safe(expert.role)}</p><h3>相关协作 · ${rows.length}</h3>
       ${rows.map(t=>`<button class="docbutton" data-change="${t.id}">${safe(t.name)} · ${labels[t.raw.status]}</button>`).join('')}
       <div class="bottom">
+      ${expert.key==='planning_risk'?'<button class="btn" data-design="home">可行性与方案比选</button>':''}
       ${ledgerTitle?`<button class="btn" data-measure="${expert.key}">${ledgerTitle}</button>`:''}
       <button class="btn primary" data-specialist="${expert.key}">发起专项分析</button></div>`);
   };
@@ -290,7 +291,7 @@
       const selected=data.getAll('specialist');
       const launch=event.submitter?.value==='run';
       if (!selected.length){warning.textContent='至少选择一个专业。';return;}
-      const change={report_refs:data.getAll('report_ref').filter(Boolean).map(Number),issue_refs:data.getAll('issue_ref').filter(Boolean).map(Number),analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
+      const change={design_id:v.design_id||null,report_refs:data.getAll('report_ref').filter(Boolean).map(Number),issue_refs:data.getAll('issue_ref').filter(Boolean).map(Number),analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
         parallel:data.get('execution')==='parallel',
         documents:refs.map(({chunk_id,excerpt_start,agent})=>({chunk_id,excerpt_start,agent}))};
       for(const name of ['title','zone','requested_by','option_a','option_b','reason']) change[name]=data.get(name);
@@ -344,7 +345,7 @@
         const f=run.findings[key];
         if(!f) return `<div class="dc-row"><b>${safe(nameOf(key))}</b><small data-wait="${key}">${run.error?'未完成':'分析中'}</small></div>`;
         return `<details class="dc-block" data-result="${key}"><summary>${safe(f.agent)}　<small class="dc-tone ${f.confidence}">${confidence[f.confidence]}置信度</small></summary>
-          ${ctx.analyses?.[key]?`<button class="kb-link" data-analysis="${Number(ctx.analyses[key].id)}">查看测算 #${Number(ctx.analyses[key].id)} · 原始依据</button>`:''}
+          ${ctx.analyses?.[key]?`<button class="kb-link" ${key==='planning_risk'?'data-design="record" data-key':'data-analysis'}="${Number(ctx.analyses[key].id)}">查看测算 #${Number(ctx.analyses[key].id)} · 原始依据</button>`:''}
           <p>${safe(f.finding)}</p>${group('风险',f.risks)}${group('待补证据',f.missing)}${group('假设',f.assumptions)}${group('依据',f.sources)}
           <p>${safe(f.recommended_action)}</p><small>复核角色 · ${safe(f.reviewer_role)}</small></details>`;
       }).join('')}
@@ -453,6 +454,7 @@
   // 统一替换离线入口，刷新时由数据库重建列表，禁止使用本地模拟审批。
   actions.new=()=>edit();
   actions.inbox=()=>{navigate('tasks','待复核');refresh();};
+  window.openDesignChange=async id=>{await refresh();await openChange(id);};
   window.taskDetail=index=>openChange(tasks[index].id);
   window.create=index=>edit(null,agents[index]?.service?[agents[index].service]:[]);
   const originalDetail=window.agentDetail;

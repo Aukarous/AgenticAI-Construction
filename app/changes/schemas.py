@@ -69,6 +69,7 @@ class Reference(Link):
 class Change(Record):
     """服务端分配申请编号，提交人仅填写业务字段。"""
 
+    design_id: int | None = Field(default=None, gt=0, le=9007199254740991)
     title: Text
     zone: Name
     requested_by: Name

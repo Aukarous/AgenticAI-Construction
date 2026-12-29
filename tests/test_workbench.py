@@ -1025,3 +1025,79 @@ def test_site_measurement(site: str) -> None:
         assert json.loads(d.value.path().read_bytes())["components"] == [ids[1]]
         assert not errors
         browser.close()
+
+
+@pytest.mark.parametrize("width", [1366, 390])
+def test_design_workbench(site: str, width: int) -> None:
+    """两个视口完整经过录入、方案筛查、选择和变更详情。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_design import BRIEF, RULES, SEED, SITE
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 860})
+        page.set_default_timeout(4500)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(site)
+        page.locator(".tile").filter(has_text="规划风险").click()
+        panel = page.locator("#design")
+
+        def press(action: str) -> None:
+            """使用稳定动作名，避免与底层弹窗同名按钮混淆。"""
+            page.locator(f'[data-design="{action}"]').first.click()
+
+        def fill(model: str, data: dict[str, object]) -> None:
+            """按表单原生控件写入合成输入。"""
+            form = panel.locator(f'[data-model="{model}"]').last
+            for name, value in data.items():
+                field = form.locator(f'[name="{name}"]')
+                if field.evaluate("el=>el.tagName") == "SELECT":
+                    field.select_option(
+                        str(value).lower() if isinstance(value, bool) else str(value)
+                    )
+                else:
+                    field.fill(
+                        json.dumps(value, ensure_ascii=False)
+                        if isinstance(value, dict)
+                        else str(value)
+                    )
+
+        press("home")
+        fill("Brief", BRIEF)
+        press("brief")
+        expect(panel.locator("[role=alert]")).to_contain_text("#1")
+        panel.locator("#ds-rule").fill("依据")
+        fill("Rule", RULES["rules"][0])
+        press("rules")
+        expect(panel.locator("[role=alert]")).to_contain_text("#2")
+        press("site")
+        for key in ["name", "source", "crs"]:
+            panel.locator(f"#ds-site [name={key}]").fill(SITE[key])
+        for survey in SITE["surveys"]:
+            panel.locator("[data-design=add][data-key=Survey]").click()
+            fill("Survey", survey)
+        press("saveSite")
+        expect(panel.locator("[role=alert]")).to_contain_text("#3")
+        press("study")
+        press("run")
+        panel.locator('[data-design=options][data-key="4"]').click()
+        for index in range(2):
+            if index:
+                press("add")
+            fill("Option", {**SEED, "name": "方向" + str(index), "floors": 4 + index})
+        press("preview")
+        expect(panel.locator("#ds-preview")).to_contain_text("2")
+        press("batch")
+        press("overlay")
+        expect(panel.locator("#ds-map svg")).to_have_count(2)
+        press("compare")
+        panel.locator("#ds-why").fill("保留复核")
+        for box in panel.locator("[name=keep]").all():
+            box.check()
+        assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        press("keep")
+        press("draft")
+        expect(page.locator("#dc-detail")).to_contain_text("方向")
+        assert not errors
+        browser.close()
