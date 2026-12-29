@@ -147,7 +147,7 @@
       mode.textContent = health.demo ? '演示台账' : '项目台账';
       document.getElementById('co-source').textContent = health.demo
         ? '演示台账 · 本机保存，重启后保留' : '项目台账 · 本机保存';
-      target.innerHTML = metrics(stats) + `<div class="co-layout">
+      target.innerHTML = metrics(stats) + `<div id="co-field"></div><div class="co-layout">
         <section class="panel">
           <div class="section-head"><h2>协调台账</h2>
             <button class="link" id="co-import">导入台账 ${icon('plus')}</button></div>
@@ -163,6 +163,7 @@
           ${historyList(reports)}
         </aside></div>
         <p class="foot">按当前状态统计已提出的事项，包含以往未关闭的问题。复核仅针对周报，不自动分发。</p>`;
+      window.siteWeekly(target.querySelector('#co-field'));
       target.querySelectorAll('[data-ledger]').forEach(button => {
         button.onclick = () => {
           target.querySelectorAll('[data-ledger]').forEach(tab => tab.setAttribute('aria-pressed', String(tab === button)));
@@ -266,7 +267,7 @@
     button.textContent = '正在起草…';
     try {
       /** @type {Report} */
-      const report = await post('/reports', {as_of:selectedDate});
+      const report = await post('/reports', {as_of:selectedDate,...window.siteSelection()});
       if (button.isConnected && !modal.open) reportDialog(report);
     } catch (error) {
       toast(error.message);

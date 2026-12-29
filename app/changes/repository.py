@@ -22,6 +22,7 @@ from app.changes.schemas import (
 )
 from app.estimates.repository import SCHEMA as LEDGER_SCHEMA
 from app.estimates.repository import freeze
+from app.inspections.service import evidence
 from app.knowledge.repository import now
 from app.repository import Repository
 from app.schemas import Issue
@@ -180,6 +181,7 @@ class ChangeStore:
             if change_id is not None:
                 unlocked(application(db, change_id), revision)
             freeze(db, change.analysis_ids, change_id, change.specialists)
+            evidence(db, change.report_refs, change.issue_refs, change.zone, date.today())
             resolve(db, self.database, change.documents, date.today())
             if change_id is None:
                 change_id = db.execute(
@@ -219,6 +221,9 @@ class ChangeStore:
             from app.checks.service import issues_for_change
 
             ctx = Context(
+                site_evidence=evidence(
+                    db, change.report_refs, change.issue_refs, change.zone, today
+                ),
                 analyses=freeze(db, change.analysis_ids, change_id, agents),
                 checks=issues_for_change(db, self.project, change_id),
                 change_id=change_id,

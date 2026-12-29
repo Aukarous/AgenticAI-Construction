@@ -24,4 +24,16 @@ class CoordinationService:
     def generate(self, request: ReportRequest) -> Report:
         """冻结生成时的证据，初始状态一律为待复核。"""
         context = self.repository.context(request.as_of)
-        return self.repository.save(self.agent.run(context, request.request), request.request)
+        from app.inspections.service import evidence
+
+        with self.repository.transaction() as db:
+            refs = evidence(db, request.report_refs, request.issue_refs, "", request.as_of)
+        # 现场原文仅本地追加，沿用既有模型摘要的发送范围。
+        result = self.agent.run(context, request.request)
+        if refs:
+            result.finding += "\n" + "\n".join(refs)
+            result.sources.extend(
+                [f"现场报告 #{key}" for key in request.report_refs]
+                + [f"现场问题 #{key}" for key in request.issue_refs]
+            )
+        return self.repository.save(result, request.request)

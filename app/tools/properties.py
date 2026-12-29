@@ -103,6 +103,7 @@ def components(
     scale = calculate_unit_scale(model)
     for kind, label in (
         ("IfcSpace", "空间"),
+        ("IfcSlab", "楼板"),
         ("IfcDoor", "门"),
         ("IfcWall", "墙"),
         ("IfcDistributionElement", "机电设备"),

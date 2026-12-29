@@ -81,6 +81,12 @@ class Change(Record):
     analysis_ids: list[Annotated[int, Field(gt=0, le=9007199254740991)]] = Field(
         default_factory=list, max_length=3
     )
+    report_refs: list[Annotated[int, Field(gt=0, le=9007199254740991)]] = Field(
+        default_factory=list, max_length=5
+    )
+    issue_refs: list[Annotated[int, Field(gt=0, le=9007199254740991)]] = Field(
+        default_factory=list, max_length=40
+    )
     inputs: Inputs = Field(default_factory=Inputs)
     documents: list[Reference] = Field(default_factory=list, max_length=40)
 
@@ -136,6 +142,7 @@ class Context(Record):
     issues: list[Issue]
     documents: list[Source]
     analyses: dict[str, AnalysisReference] = Field(default_factory=dict)
+    site_evidence: list[str] = Field(default_factory=list)
     checks: list[str] = Field(default_factory=list)
 
 

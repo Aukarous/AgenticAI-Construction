@@ -102,6 +102,12 @@ class ReportRequest(Record):
 
     as_of: date = Field(default_factory=date.today)
     request: Text = "起草设计协调周报"
+    report_refs: list[Annotated[int, Field(gt=0, le=9007199254740991)]] = Field(
+        default_factory=list, max_length=5
+    )
+    issue_refs: list[Annotated[int, Field(gt=0, le=9007199254740991)]] = Field(
+        default_factory=list, max_length=40
+    )
 
 
 class Finding(Record):

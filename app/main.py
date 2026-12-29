@@ -89,10 +89,15 @@ def create_app(
                     pass
                 await asyncio.sleep(5)
 
+        from app.inspections.jobs import dispatch
+
+        scanner = asyncio.create_task(dispatch(repository))
         worker = asyncio.create_task(synchronize()) if config.local_embedding else None
         try:
             yield
         finally:
+            scanner.cancel()
+            await asyncio.gather(scanner, return_exceptions=True)
             if worker:
                 worker.cancel()
                 try:
@@ -142,6 +147,8 @@ def create_app(
             '<script defer src="/workbench/ledger.js"></script>'
             '<link rel="stylesheet" href="/workbench/checks.css">'
             '<script defer src="/workbench/checks.js"></script>'
+            '<link rel="stylesheet" href="/workbench/field.css">'
+            '<script defer src="/workbench/field.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
@@ -249,7 +256,12 @@ def create_app(
     router.include_router(knowledge_router(repository))
     router.include_router(model_router(config))
     router.include_router(change_router(changes))
+    from app.inspections.api import field_router
+    from app.progress.api import progress_router
+
     router.include_router(ledger_router(repository))
+    router.include_router(progress_router(repository))
+    router.include_router(field_router(repository))
     from app.checks.api import router_for
     from app.governance.api import install
 

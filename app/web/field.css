@@ -1,0 +1,239 @@
+/* 施工记录采用同一项目的工作台色板，移动端只在证据表内横向滚动。 */
+#site {
+  box-sizing: border-box;
+  width: min(1120px, 96vw);
+  max-width: 96vw;
+  height: min(92dvh, 940px);
+  max-height: 94dvh;
+  border: 0;
+  border-radius: 18px;
+  background: #f5f8fa;
+  color: #183242;
+  padding: 0;
+}
+#site::backdrop {
+  background: #142e436b;
+}
+#site .sf-head,
+#site .sf-bar,
+#site .sf-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#site .sf-head {
+  background: #fff;
+  border-bottom: 1px solid #dfe7eb;
+  justify-content: space-between;
+  padding: 18px 22px;
+}
+#site h2 {
+  font-size: 20px;
+  margin: 0;
+  line-height: 1.4;
+}
+#site h3 {
+  font-size: 16px;
+  margin: 4px 0 12px;
+}
+#site p,
+#site small,
+#site summary,
+.sf-refs {
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+#site small {
+  display: block;
+  color: #536478;
+}
+#site .sf-bar {
+  margin: 14px 0;
+}
+#site nav {
+  display: flex;
+  overflow-x: auto;
+  gap: 6px;
+  background: #fff;
+  padding: 6px 16px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+#site nav button {
+  border: none;
+  background: none;
+  color: #526571;
+  font: inherit;
+  font-size: 14px;
+  padding: 12px;
+  flex: none;
+  cursor: pointer;
+  border-bottom: 3px solid transparent;
+}
+#site nav button.active {
+  color: #4933a4;
+  border-color: #7053cd;
+  font-weight: 650;
+}
+#site article {
+  padding: 4px 20px 28px;
+}
+#site .sf-box,
+#site details {
+  border-radius: 14px;
+  padding: 16px;
+  border: 1px solid #e1e8ee;
+  background: white;
+  margin: 12px 0;
+  min-width: 0;
+}
+#site summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+#site .sf-row {
+  padding: 10px 0;
+  border-bottom: 1px solid #e3eaee;
+  overflow-wrap: anywhere;
+}
+#site .sf-row > div:first-child {
+  flex: 1;
+  min-width: min(180px, 100%);
+}
+#site .sf-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+#site label {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  color: #425967;
+  font-size: 13px;
+}
+#site input,
+#site select,
+#site textarea,
+.sf-refs select {
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #c7d4df;
+  padding: 10px;
+  border-radius: 8px;
+  min-width: 0;
+  width: 100%;
+}
+#site input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  accent-color: #5f49ba;
+}
+#site .sf-scroll {
+  overflow: auto;
+  max-height: 50vh;
+}
+#site table {
+  font-size: 13px;
+  text-align: left;
+  width: 100%;
+  border-collapse: collapse;
+}
+#site th,
+#site td {
+  min-width: 76px;
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  border-bottom: 1px solid #e5ebee;
+}
+#site th {
+  position: sticky;
+  top: 0;
+  white-space: nowrap;
+  background: #edf3f6;
+}
+#site [role='alert']:not(:empty) {
+  background: #fff0e6;
+  color: #a0361b;
+  overflow-wrap: anywhere;
+  padding: 12px 20px;
+  position: sticky;
+  top: 54px;
+  z-index: 3;
+}
+#site .sf-fact {
+  background: #eae8fa;
+  color: #473582;
+  border-radius: 12px;
+  padding: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#site .sf-good {
+  color: #19664e;
+}
+#site .sf-bad {
+  color: #ac401b;
+}
+#site .sf-grid {
+  display: block;
+  max-height: 310px;
+  width: 100%;
+  background: #e9edf2;
+  border-radius: 9px;
+}
+#site .sf-map {
+  overflow: hidden;
+}
+#site .sf-card {
+  background: #f6f8fb;
+  border-radius: 8px;
+  padding: 10px;
+  margin: 10px 0;
+}
+.sf-refs {
+  margin: 10px 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.sf-refs select {
+  display: block;
+  margin: 7px 0;
+}
+@media (max-width: 620px) {
+  #site article {
+    padding: 3px 10px 18px;
+  }
+  #site .sf-head {
+    padding: 12px;
+  }
+  #site .sf-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #site nav {
+    padding: 3px 5px;
+  }
+  #site nav button {
+    font-size: 13px;
+    padding: 9px;
+  }
+  #site .sf-box,
+  #site details {
+    padding: 10px;
+  }
+  #site .btn {
+    font-size: 13px;
+    padding: 8px 11px;
+  }
+  #site .sf-fields label:only-child {
+    grid-column: 1/-1;
+  }
+}

@@ -60,20 +60,18 @@ def test_workbench(site: str, width: int, tmp_path: Path) -> None:
         page.goto(site)
         # 即使连接的是演示库，实际调用接口的入口仍然可用。
         expect(page.locator(".tile")).to_have_count(8)
-        expect(page.locator(".tile .demo-mark")).to_have_count(1)
-        expect(page.locator(".tile:has(.demo-mark)")).to_contain_text("进度与质量")
+        expect(page.locator(".tile .demo-mark")).to_have_count(0)
         expect(page.locator('.tile[data-agent="0"] .demo-mark')).to_have_count(0)
         expect(page.locator(".nav .demo-mark,#notify .demo-mark")).to_have_count(0)
         expect(page.locator('.hero [data-action="new"] .demo-mark')).to_have_count(0)
         expect(page.locator(".name-line .demo-mark")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.screenshot(timeout=30000, path=tmp_path / "markers.png", full_page=True)
-        page.locator(".tile:has(.demo-mark)").click()
-        expect(page.locator("#dtitle .demo-mark")).to_contain_text("未接入后端")
-        expect(page.locator("#detail [data-start]")).to_have_count(0)
+        page.locator(".tile").filter(has_text="进度与质量").click()
+        expect(page.locator("#site")).to_be_visible()
         page.keyboard.press("Escape")
         page.locator('.user [data-action="search"]').click()
-        expect(page.locator("#results [data-agent] .demo-mark")).to_have_count(1)
+        expect(page.locator("#results [data-agent] .demo-mark")).to_have_count(0)
         expect(page.locator("#results [data-task]")).to_have_count(0)
         page.locator("#query").fill("资料检索")
         expect(page.locator("#results [data-agent]")).to_have_count(1)
@@ -861,4 +859,169 @@ def test_estimate_import_and_link(site: str) -> None:
         panel.locator("#lg-line").select_option("S1")
         expect(panel.locator("#lg-reference")).to_contain_text("1250.00")
         expect(control).to_have_value("400")
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_site_panel(site: str, width: int) -> None:
+    """在现场卡完成填报、费用测算、周报引用、历史回读和两个格式的导出。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_field import ACTUAL, PLAN
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 880})
+        page.set_default_timeout(4500)
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(site)
+        tile = page.locator(".tile").filter(has_text="进度与质量")
+        tile.click()
+        panel = page.locator("#site")
+
+        def action(k: str) -> None:
+            """从当前可见面板点击操作。"""
+            panel.locator(f'[data-site="{k}"]').first.click()
+
+        def submit(k: str) -> None:
+            """按浏览器原生校验后等待页面跳转。"""
+            panel.locator(f'[data-command="{k}"] button.primary').click()
+
+        action("new")
+        panel.locator("[name=name]").fill("结构记录")
+        for section, values in [("plans", PLAN), ("actuals", ACTUAL)]:
+            for k, v in values.items():
+                control = panel.locator(f'#sf-{section} [name="{k}"]')
+                if isinstance(v, bool):
+                    control.set_checked(v)
+                else:
+                    control.fill(str(v))
+        submit("save")
+        submit("compare")
+        expect(panel.locator("tbody")).to_contain_text("-40")
+        action("scenario")
+        for k, v in dict(
+            crew=8,
+            shifts=3,
+            rate=240,
+            move=5,
+            capacity=5,
+            fee=600,
+            destination="南区",
+            source="报价单",
+        ).items():
+            panel.locator(f'[name="{k}"]').fill(str(v))
+        submit("scenario")
+        expect(panel).to_contain_text("2760")
+        expect(panel).to_contain_text("5760")
+        action("record")
+        action("reportNow")
+        expect(panel).to_contain_text("3000")
+        for fmt in ("xlsx", "json"):
+            with page.expect_download() as export:
+                panel.locator(f'a[href$="format={fmt}"]').click()
+            assert export.value.path().stat().st_size > 100
+        action("weekly")
+        expect(panel).to_contain_text("联合报告 #")
+        page.reload()
+        tile.click()
+        panel.locator('[data-id="report"]').first.click()
+        panel.locator("article [data-site=record]").first.click()
+        expect(panel).to_contain_text("-40")
+        assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth")
+        assert not errors
+        browser.close()
+
+
+def test_site_measurement(site: str) -> None:
+    """通过浏览器登记模型、点云及规则，定位真实偏差、登记工单并关联复测关闭。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_field import DAY, DOC, INFO, ROOT, RULES, cloud, floor_model
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": 390, "height": 860})
+        page.set_default_timeout(5000)
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(site)
+        raw, ids = floor_model()
+        upload = page.request.post(
+            site + ROOT + "/documents/upload",
+            multipart={
+                **DOC,
+                "file": {
+                    "name": "site.ifc",
+                    "mimeType": "application/octet-stream",
+                    "buffer": raw,
+                },
+            },
+        )
+        assert upload.ok, upload.text()
+        page.locator(".tile").filter(has_text="进度与质量").click()
+        panel = page.locator("#site")
+
+        def click(key: str) -> None:
+            """选择当前操作按钮。"""
+            panel.locator('[data-site="' + key + '"]').first.click()
+
+        def send(key: str, **values: object) -> None:
+            """按表单类型填写数字、枚举和日期。"""
+            target = panel.locator('[data-command="' + key + '"]')
+            for name, value in values.items():
+                control = target.locator('[name="' + name + '"]')
+                if isinstance(value, bool):
+                    control.set_checked(value)
+                elif control.evaluate("el=>el.tagName") == "SELECT":
+                    control.select_option(str(value))
+                else:
+                    control.fill(str(value))
+            target.locator("button.primary").click()
+
+        def scan(gap: float) -> None:
+            """真实 PLY 经工作台分块上传。"""
+            click("scan")
+            panel.locator("#sf-ply").set_input_files(
+                {
+                    "name": f"x{gap}.ply",
+                    "mimeType": "application/octet-stream",
+                    "buffer": cloud(gap),
+                }
+            )
+            send("capture", **INFO)
+            expect(panel.locator("[role=alert]")).to_contain_text("点云已登记")
+
+        panel.locator("[data-site=tab][data-id=measure]").click()
+        click("mapping")
+        send("slabs", version_id=upload.json()["id"])
+        send("map", guid=ids[1], activity_id="浇筑", zone_id="北区", work_package="主体")
+        expect(panel.locator("[role=alert]")).to_contain_text("待匹配 2")
+        scan(0.0216)
+        click("launch")
+        send("run", engine="numpy", **RULES)
+        expect(panel.locator("#sf-elements")).to_contain_text("21.6", timeout=25000)
+        panel.locator("#sf-elements summary").first.click()
+        expect(panel.locator("canvas")).to_be_visible()
+        click("inspect")
+        click("issue")
+        send("review", action="confirm", owner="总包", note="已核实")
+        expect(panel).to_contain_text("未下发")
+        send("repair", owner="总包", action="重新定位", date_done=DAY, reference="整改单")
+        expect(panel.locator('[data-command="recheck"]')).to_be_visible()
+        panel.locator("[data-site=tab][data-id=measure]").click()
+        scan(0.003)
+        panel.locator("[data-site=tab][data-id=inspect]").click()
+        click("issue")
+        click("retest")
+        send("run")
+        expect(panel.locator("#sf-elements")).to_contain_text("容差内", timeout=25000)
+        click("inspect")
+        click("issue")
+        send("recheck", note="同一构件复核")
+        send("close", note="复测已通过")
+        expect(panel.locator("h2")).to_contain_text("已关闭")
+        with page.expect_download() as d:
+            panel.locator("a[download]").click()
+        assert json.loads(d.value.path().read_bytes())["components"] == [ids[1]]
+        assert not errors
         browser.close()

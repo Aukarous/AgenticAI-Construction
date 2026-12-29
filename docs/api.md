@@ -203,3 +203,29 @@ Invoke-RestMethod "$api/agents" | Select-Object key, name, role
 复查时提交原任务编号 parent 和更新后的版本编号。复核关闭时提供 action、reason 和关联复查编号 child。
 
 模型配置并启用后直接调用。服务端逐次检查会话、业务权限、资料等级和版本。个人调用记录按时间倒序返回最近 200 条，包含用途、目标服务、来源版本和结果。
+
+
+## 现场版本与核算
+
+路径沿用 `/api/v1`。现场字段、单位和取值范围可从 `GET /progress/options` 读取。所有请求采用当前项目会话。
+
+| 请求 | 行为 |
+|---|---|
+| `GET /progress`、`GET /progress/versions/{key}` | 查询目录及冻结版本，编号在同一项目库内有效 |
+| `GET /progress/template`、`POST /progress/import` | 模板与文件预览，CSV 用 `kind=plans` 或 `kind=actuals`，上传字段为 `file` |
+| `POST /progress/snapshots` | 提交 `name`、`plans`、`actuals`，同一表重复活动、区域和日期时整批拒绝 |
+| `POST /progress/comparisons` | 以 `plan_id`、`actual_id` 和 `cutoff` 核对，`variance_pp` 为空表示待核实 |
+| `POST /progress/scenarios` | 按 `comparison_id`、活动和区域保存一套班组比选，可关联采购包 |
+| `GET /field/slabs/{version}`、`POST /field/mappings` | 按资料版本读取楼板，以 `version_id` 和 `links` 固定活动范围 |
+| `POST /field/captures/uploads` | 提交文件总字节数 `total`，取得上传令牌 |
+| `GET /field/captures/uploads/{token}`、`PUT /field/captures/uploads/{token}?offset=0` | 查询偏移量或发送最多 4 MiB 的二进制块，返回下一偏移量 `offset`，传完返回摘要 |
+| `POST /field/captures` | 以令牌和配准元数据生成只读采集记录 |
+| `POST /field/runs` | 提交 `mapping_id`、`capture_id`、`rules` 和可选 `engine`，接收 202。复测在相同条件下增加 `parent` 原任务号 |
+| `GET /field/runs/{key}`、`/events`、`/elements` | 查询任务、事件及构件偏差。可用 `summary=true` 缩小结果，事件用 `after`，构件用 `zone`、`guid`、`status`、`offset` 和 `limit` |
+| `GET /field/issues`、`GET /field/issues/{key}`、`GET /field/issues/{key}/export` | 查看草稿、确认及整改历史，下载包含构件定位和相机的协同问题 JSON |
+| `POST /field/issues/{key}/review` | 登记现场确认、补扫或驳回，重复确认沿用原编号 |
+| `POST /field/tickets/{key}/repairs`、`/recheck`、`/close` | 登记整改、复测和关闭。复测与关闭须明确传入复测任务编号和依据 |
+| `POST /field/reports`、`GET /field/reports/{key}` | 用 `comparison_id` 和 `as_of` 冻结联合报告，历史依据独立于后续登记 |
+| `GET /field/reports/{key}/latest`、`/export?format=xlsx` | 获取后续现场动态或下载冻结报告。改用 `format=json` 可取得结构化报告 |
+
+设计变更与协调周报均接受 `report_refs`、`issue_refs` 两个编号数组。引用现场问题须已有现场结论与工单，变更须与所在区域相符。依据超过统计日或项目模型已变更时，请先核查有效范围。

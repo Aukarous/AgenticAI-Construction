@@ -49,7 +49,7 @@
       if(e.key==='cost') Object.assign(special,{ink:'#995916',soft:'#fff3cd'});
       return {...templates[style],...special,name:e.name,short:desc,intro:e.capability,artwork:style,service:e.key};
     });
-    // 进度与质量仍为演示，资料检索沿用知识库的独立入口。
+    // 现场与资料检索分别使用独立入口，保持设计变更的默认专业集合。
     agents.splice(0,agents.length,templates[0],...cards,{...templates[4],artwork:4});
   }
 
@@ -238,7 +238,7 @@
       <div class="dc-experts">${experts.map(e=>`<label title="${safe(e.capability)}"><input name="specialist" type="checkbox" value="${e.key}" ${!keys.length||keys.includes(e.key)?'checked':''}> ${safe(e.name)}</label>`).join('')}</div>
       <div class="dc-row"><h3>专业数据</h3><label class="kb-link">导入 JSON / Excel<input type="file" accept=".json,.xlsx" hidden id="dc-file"></label></div>
       <p class="kb-hint" id="dc-import-note">缺项将在审查中列出。导入会替换下方专业数据，保存后生效。</p>
-      <div id="dc-analyses"></div>
+      <div id="dc-analyses"></div><div id="dc-site"></div>
       <div id="dc-params">${parameters(v.inputs||{})}</div>
       <details class="dc-block" ${refs.length?'open':''}><summary>关联项目资料</summary>
         <div id="dc-picked"></div><div class="kb-line kb-controls">
@@ -252,7 +252,7 @@
       <div class="bottom"><button type="submit" value="save" class="btn">保存草稿</button>
       <button type="submit" value="run" class="btn primary">启动协同分析</button></div></form>`);
     const form=document.getElementById('dc-create');
-    const choices=window.ledgerChoices(form,v.analysis_ids||[],item?.id);
+    const choices=Promise.all([window.ledgerChoices(form,v.analysis_ids||[],item?.id),window.siteChoices(form,v)]);
     form.elements.execution.value=v.parallel===false?'serial':'parallel';
     const warning=form.querySelector('.error');
     const params=form.querySelector('#dc-params');
@@ -290,7 +290,7 @@
       const selected=data.getAll('specialist');
       const launch=event.submitter?.value==='run';
       if (!selected.length){warning.textContent='至少选择一个专业。';return;}
-      const change={analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
+      const change={report_refs:data.getAll('report_ref').filter(Boolean).map(Number),issue_refs:data.getAll('issue_ref').filter(Boolean).map(Number),analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
         parallel:data.get('execution')==='parallel',
         documents:refs.map(({chunk_id,excerpt_start,agent})=>({chunk_id,excerpt_start,agent}))};
       for(const name of ['title','zone','requested_by','option_a','option_b','reason']) change[name]=data.get(name);
@@ -348,6 +348,7 @@
           <p>${safe(f.finding)}</p>${group('风险',f.risks)}${group('待补证据',f.missing)}${group('假设',f.assumptions)}${group('依据',f.sources)}
           <p>${safe(f.recommended_action)}</p><small>复核角色 · ${safe(f.reviewer_role)}</small></details>`;
       }).join('')}
+      ${window.siteLinks(ctx.change)}
       ${report?`<section class="dc-assessment"><h3>${report.route==='human_review'?'专项复核依据':'常规审批依据'}</h3>
         ${group('转审原因',report.reasons)}${group('专业分歧与权衡',report.conflicts)}${group('待补证据',report.missing_evidence)}
         <h3>综合审查报告</h3><p class="dc-lines">${safe(report.summary)}</p>

@@ -481,7 +481,7 @@
    * @return {boolean} 是否已接入服务。
    */
   function hasService(index) {
-    return agents[index]?.name==='资料检索'||Boolean(agents[index]?.service);
+    return ['进度与质量','资料检索'].includes(agents[index]?.name)||Boolean(agents[index]?.service);
   }
 
   /** 标记只说明数据来源，保留演示操作和键盘导航。
@@ -555,6 +555,7 @@
   };
   /** @param {number} index @return {void} */
   window.agentDetail=index=>{
+    if (agents[index]?.name==='进度与质量') return window.openSitePanel();
     if (agents[index]?.service) return window.openSpecialist(index);
     if (!hasService(index)) return agentDemo(index);
     view='search';

@@ -38,6 +38,12 @@ class Specialist(ABC):
         else:
             result = self.analyze(context)
         result.sources.insert(0, f"变更申请 #{context.change_id} · 第 {context.revision} 版")
+        if self.key in ("bim", "procurement", "cost") and context.site_evidence:
+            result.sources.extend(context.site_evidence)
+            result.risks.append("已引用现场记录，请核对实测与进度对本次方案的影响。")
+            result.position = "concern"
+            if result.confidence == "High":
+                result.confidence = "Medium"
         for doc in context.documents:
             if doc.agent in (None, self.key):
                 where = f"第 {doc.page} 页" if doc.page else f"空间 {doc.ifc_id}"

@@ -97,7 +97,10 @@ class Repository:
 
             for sql in ACCESS_SCHEMA:
                 db.execute(sql)
+            from app.progress.store import initialize
+
             setup(db)
+            initialize(db)
             if self.settings.local_embedding:
                 initialized = db.execute(
                     "SELECT 1 FROM vector_sync_meta WHERE name='bootstrap'"
