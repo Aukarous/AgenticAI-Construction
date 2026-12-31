@@ -25,6 +25,7 @@ from app.estimates.repository import SCHEMA as LEDGER_SCHEMA
 from app.estimates.repository import freeze
 from app.inspections.service import evidence
 from app.knowledge.repository import now
+from app.operations.tickets import reference as maintenance
 from app.repository import Repository
 from app.schemas import Issue
 
@@ -182,6 +183,8 @@ class ChangeStore:
             if change_id is not None:
                 existing = application(db, change_id)
                 unlocked(existing, revision)
+                if existing.change.maintenance_id != change.maintenance_id:
+                    raise ChangeError("请保留关联维修工单")
                 if existing.change.design_id != change.design_id:
                     raise ChangeError("请保留原始比选依据")
                 if change.design_id and (
@@ -196,6 +199,18 @@ class ChangeStore:
                 and "planning_risk" not in change.specialists
             ):
                 raise ChangeError("体量变更请保留规划风险专业")
+            if change.maintenance_id:
+                if (
+                    not change_id
+                    or not db.execute(
+                        "SELECT 1 FROM field_records WHERE kind='fm_change' AND parent=? AND json_extract(payload,'$.change_id')=?",
+                        (change.maintenance_id, change_id),
+                    ).fetchone()
+                ):
+                    raise ChangeError("请从维修工单建立对应草稿")
+                if change.specialists is not None and "operations" not in change.specialists:
+                    raise ChangeError("维修变更须保留设施运维专业")
+                maintenance(db, self.database, change.maintenance_id, change.zone)
             if change.design_id is not None:
                 from app.estimates.repository import fetch
 
@@ -243,7 +258,10 @@ class ChangeStore:
                 raise ChangeError("所选资料包含未参与审查的专业，请调整专业或资料")
             from app.checks.service import issues_for_change
 
+            if change.maintenance_id and "operations" not in agents:
+                raise ChangeError("维修变更须核对运维依据")
             ctx = Context(
+                maintenance=maintenance(db, self.database, change.maintenance_id, change.zone),
                 site_evidence=evidence(
                     db, change.report_refs, change.issue_refs, change.zone, today
                 ),
@@ -330,6 +348,13 @@ class ChangeStore:
                     != run.context.checks
                 ):
                     raise ChangeError("关联的工程发现已变化，请重新审查", 409)
+                if run.context.change.maintenance_id and run.context.maintenance != maintenance(
+                    db,
+                    self.database,
+                    run.context.change.maintenance_id,
+                    run.context.change.zone,
+                ):
+                    raise ChangeError("维修依据发生改变，请更新审查快照", 409)
                 if run.context.change.design_id:
                     frozen = run.context.analyses.get("planning_risk")
                     latest_plan = planning(

@@ -101,6 +101,9 @@ class Repository:
 
             setup(db)
             initialize(db)
+            from app.operations.monitor import initialize as equipment_tables
+
+            equipment_tables(db)
             if self.settings.local_embedding:
                 initialized = db.execute(
                     "SELECT 1 FROM vector_sync_meta WHERE name='bootstrap'"

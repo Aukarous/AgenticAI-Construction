@@ -128,7 +128,7 @@
   ui.id = 'site';
   ui.setAttribute('aria-labelledby', 'sf-title');
   ui.innerHTML =
-    '<div class="sf-head"><h2 id="sf-title">进度与质量</h2><button class="btn" type="button" data-site="exit">关闭现场</button></div><nav></nav><div role="alert"></div><article></article>';
+    '<div class="sf-head"><h2 id="sf-title">进度与质量</h2><button type="button" class="btn" data-industry="fabrication">制造监测</button><button class="btn" type="button" data-site="exit">关闭现场</button></div><nav></nav><div role="alert"></div><article></article>';
   document.body.append(ui);
   const find = (s) => ui.querySelector(s),
     body = find('article'),
@@ -410,6 +410,10 @@
             '<p>待匹配编号 ' +
             e(d.unmatched.join('、') || '无') +
             '</p>',
+          ) +
+          box(
+            '制造异常 · 截至报告日',
+            (d.fabrication || []).map(x=>line('#'+x.id,e(x.record+' · '+x.component+' · '+x.activity_id+' · '+x.zone_id+' · '+x.status),'<button type="button" class="btn" data-industry="view" data-ref="'+Number(x.id)+'">查看处理</button>')).join('')||'<p>无未结记录</p>',
         ) +
         box(
           '班组方案',

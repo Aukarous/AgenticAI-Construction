@@ -498,7 +498,7 @@
           ],
           rows.map((v) => [
             v.name,
-            v.group,
+            [v.group,v.needs_evidence?'缺证 '+(v.gaps.length||'待核'):'',v.needs_review?'需论证':''].filter(Boolean).join(' · '),
             v.score,
             v.metrics.floors,
             v.metrics.height,
@@ -532,7 +532,7 @@
           '<p>只带入地上建筑面积。请在造价与隐含碳台账补充依据后，载入为新版绑定报告。</p>';
       if (r.kind === 'batch')
         html +=
-          '<h3>偏好权重</h3><p>面积偏差、造价、隐含碳和高度取小，采光和公共空间取大。先核对硬约束，再按入围方案的极差归一化。</p><div class="ds-fields" id="ds-weights">' +
+          '<h3>偏好权重</h3><p>总面积与分业态绝对偏差各占面积项一半。面积偏差、造价、隐含碳和高度取小，采光和公共空间取大。先核对硬约束，再按入围方案的极差归一化。</p><div class="ds-fields" id="ds-weights">' +
           ['area', 'cost', 'carbon', 'public', 'height', 'daylight']
             .map(
               (k) =>
@@ -658,9 +658,20 @@
     }
     body.innerHTML = html + raw(d);
 
+    if(d.rows){
+      const filters=document.createElement('label');
+      filters.innerHTML='<select aria-label="按风险筛选"><option value="">全部方案</option><option value="needs_evidence">缺证</option><option value="needs_review">需论证</option></select>';
+      const grid=body.querySelector('h3:nth-of-type(2) + .ds-table');
+      grid.before(filters);
+      filters.onchange=()=>grid.querySelectorAll('tbody tr').forEach((tr,i)=>{
+        const flag=filters.firstChild.value;
+        tr.hidden=Boolean(flag&&!d.rows[i][flag]);
+      });
+      grid.id='ds-results';
+    }
     if (r.kind === 'comparison')
       body
-        .querySelector('h3:nth-of-type(2) + .ds-table')
+        .querySelector('#ds-results')
         .querySelectorAll('tbody tr')
         .forEach((tr, i) => {
           const input = document.createElement('input');

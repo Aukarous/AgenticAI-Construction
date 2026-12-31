@@ -85,12 +85,14 @@ def evaluate(db: sqlite3.Connection, batch: Batch, run: Data) -> list[Data]:
             row["daylight_report"] = option.daylight_source
         if not any(c["status"] != "不适用" for c in row["checks"]):
             row["gaps"].append("没有适用条款")
+        row["needs_evidence"] = bool("缺证" in flags or row["gaps"] or not flags - {"不适用"})
+        row["needs_review"] = bool("待论证" in flags or row["warnings"])
         if "冲突" in flags:
             row["group"] = "冲突"
-        elif "待论证" in flags or row["warnings"]:
-            row["group"] = "待论证"
-        elif "缺证" in flags or row["gaps"] or not flags - {"不适用"}:
+        elif row["needs_evidence"]:
             row["group"] = "待补证"
+        elif row["needs_review"]:
+            row["group"] = "待论证"
         else:
             row["group"] = "入围"
         results.append(row)
@@ -118,7 +120,10 @@ def compare(rows: list[Data], choice: Comparison) -> dict[str, Any]:
         ):
             blocked.append(kind + " 缺测算、存在缺项或核算边界不同")
     for r in eligible:
-        values = {**r["metrics"], "area": abs(r["delta"])}
+        # 总面积与分业态偏差等权，避免盈亏相抵或未分配面积虚增得分。
+        use_gap = sum(abs(x) for x in r["use_delta"].values() if x is not None)
+        values = {**r["metrics"], "area": (abs(r["delta"]) + use_gap) / 2}
+        r["use_gap"] = use_gap
         for kind in ("cost", "carbon"):
             if r[kind] and r[kind]["total"] is not None:
                 values[kind] = float(r[kind]["total"])

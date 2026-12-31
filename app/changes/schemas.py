@@ -69,6 +69,7 @@ class Reference(Link):
 class Change(Record):
     """服务端分配申请编号，提交人仅填写业务字段。"""
 
+    maintenance_id: int | None = Field(default=None, gt=0, le=9007199254740991)
     design_id: int | None = Field(default=None, gt=0, le=9007199254740991)
     title: Text
     zone: Name
@@ -143,6 +144,7 @@ class Context(Record):
     issues: list[Issue]
     documents: list[Source]
     analyses: dict[str, AnalysisReference] = Field(default_factory=dict)
+    maintenance: list[str] = Field(default_factory=list)
     site_evidence: list[str] = Field(default_factory=list)
     checks: list[str] = Field(default_factory=list)
 

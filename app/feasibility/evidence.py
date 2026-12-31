@@ -36,6 +36,43 @@ TERMS = {
 }
 
 
+MINIMUM = re.compile(
+    r"不(?:应|得|可|能|宜|许)?(?:小于|低于|少于|小过)|最小|至少|大于等于|以上|下限|≥|>="
+)
+MAXIMUM = re.compile(
+    r"不(?:应|得|可|能|宜|许)?(?:超过|高于|大于|多于)|最大|至多|小于等于|以下|上限|≤|<="
+)
+
+
+def threshold(text: str, match: re.Match[str]) -> tuple[str, str] | None:
+    """仅在当前分句内配对对象与比较符。无方向或上下限混写时留给手录。"""
+    prefix = re.split("[，,；;。\n]", text[: match.start()])[-1]
+    suffix = text[match.end() :].lstrip()
+    terms = {
+        **TERMS,
+        "退界": "setback",
+        "退距": "setback",
+        "退让": "setback",
+        "建筑密度": "coverage",
+    }
+    candidates = [(prefix.rfind(k), v) for k, v in terms.items() if k in prefix]
+    unit = UNITS[match.group(2)]
+    metric = (
+        max(candidates)[1]
+        if candidates
+        else {"层": "floors", "%": "coverage", "倍": "far", "m²": "area"}.get(unit, "height")
+    )
+    lower = bool(MINIMUM.search(prefix) or suffix.startswith("以上"))
+    upper = bool(MAXIMUM.search(prefix) or suffix.startswith("以下"))
+    if lower and upper:
+        return None
+    if not (lower or upper):
+        # 既有英文表格以裸 Height 数值表示限高。未知语义不得默认成最大值。
+        if not re.fullmatch(r"\s*(?:height|限高|高度上限)\s*[:：]?\s*", prefix, re.I):
+            return None
+    return metric, "min" if lower else "max"
+
+
 def extract(repo: Repository, request: Extract) -> list[dict[str, Any]]:
     """只返回可在原页定位的候选，数值和单位由本地再次解析。"""
     with repo.transaction() as db:
@@ -75,11 +112,10 @@ def extract(repo: Repository, request: Extract) -> list[dict[str, Any]]:
                 if not 0 <= float(match.group(1)) <= 1e9:
                     continue
                 number, unit = match.groups()
-                prefix = excerpt[: match.start()]
-                metric = next(
-                    (v for k, v in TERMS.items() if k in prefix),
-                    "floors" if unit == "层" else "height",
-                )
+                binding = threshold(excerpt, match)
+                if not binding:
+                    continue
+                metric, op = binding
                 result.append(
                     dict(
                         version=request.version,
@@ -90,7 +126,7 @@ def extract(repo: Repository, request: Extract) -> list[dict[str, Any]]:
                         metric=metric,
                         limit=float(number),
                         unit=UNITS[unit],
-                        op="min" if re.search("不少于|至少|不低于|最小", prefix) else "max",
+                        op=op,
                         mode="需论证"
                         if re.search("论证|说明理由", excerpt)
                         else "指导意见"
@@ -119,10 +155,12 @@ def verify(db: sqlite3.Connection, repo: Repository, rules: Rules) -> list[dict[
                 not part.get("page")
                 or rule.excerpt not in part["text"]
                 or not any(
-                    float(n) == rule.limit and UNITS[u] == rule.unit
-                    for n, u in VALUE.findall(rule.excerpt)
+                    float(m.group(1)) == rule.limit
+                    and UNITS[m.group(2)] == rule.unit
+                    and threshold(rule.excerpt, m) == (rule.metric, rule.op)
+                    for m in VALUE.finditer(rule.excerpt)
                 )
             ):
-                raise ChangeError("原页无法核实条款、数值或单位")
+                raise ChangeError("原页无法核实指标、方向、数值或单位，请核对完整原句")
             rule.source = f"资料 #{rule.version} 第 {part['page']} 页 · 片段 #{rule.chunk}"
     return sources

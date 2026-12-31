@@ -1101,3 +1101,95 @@ def test_design_workbench(site: str, width: int) -> None:
         expect(page.locator("#dc-detail")).to_contain_text("方向")
         assert not errors
         browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_industry_panel(site: str, width: int) -> None:
+    """两个视口均经真实设备卡、现场卡、维修复测、参数冲突和导出回看。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_industry import ASSET, LOT, layers, samples
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport={"width": width, "height": 860})
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(site)
+        panel = page.locator("#industry")
+
+        def click(action: str) -> None:
+            """用动作名区分工作台和底层弹窗。"""
+            page.locator(f'[data-industry="{action}"]').first.click()
+
+        def fill(values: dict[str, object]) -> None:
+            """使用原生表单录入。"""
+            for field, value in values.items():
+                control = panel.locator(f'[name="{field}"]').first
+                control.fill(str(value))
+
+        def ingest(rows: list[dict[str, object]]) -> None:
+            """通过文件控件预览和导入。"""
+            panel.locator("input[type=file]").set_input_files(
+                {
+                    "name": "rows.json",
+                    "mimeType": "application/json",
+                    "buffer": json.dumps(rows).encode(),
+                }
+            )
+            expect(panel.locator("#in-count")).to_contain_text(str(len(rows)))
+            click("import")
+            expect(panel.locator("[role=alert]")).to_contain_text("已导入")
+
+        page.locator(".tile").filter(has_text="设施运维").click()
+        click("operations")
+        fill(ASSET)
+        click("asset")
+        expect(panel.locator("[role=alert]")).to_contain_text("已登记")
+        click("readings")
+        ingest(samples())
+        click("diagnose")
+        click("compute")
+        expect(panel.locator("#in-result")).to_contain_text("异常")
+        click("ticket")
+        fill({"time": "2026-04-05T06:00:00+08:00", "note": "复查"})
+        click("repair")
+        expect(panel.locator("#in-result")).to_contain_text("待复测")
+        click("readings")
+        ingest(samples(6, False))
+        click("tickets")
+        click("view")
+        expect(panel.locator("#in-result")).to_contain_text("待复测")
+        click("recheck")
+        expect(panel.locator("#in-result")).to_contain_text("复测通过")
+        click("finish")
+        expect(panel.locator("#in-result")).to_contain_text("已关闭")
+        click("exit")
+        page.keyboard.press("Escape")
+        page.locator(".tile").filter(has_text="进度与质量").click()
+        click("fabrication")
+        fill(LOT)
+        click("batch")
+        expect(panel.locator("[role=alert]")).to_contain_text("已登记")
+        click("logs")
+        ingest(layers())
+        click("inspect")
+        click("calculate")
+        expect(panel.locator("#in-result")).to_contain_text("100")
+        fill(dict(value=130, reason="复核上限"))
+        click("proposal")
+        expect(panel.locator("#in-result")).to_contain_text("已拦截")
+        click("issue")
+        expect(panel.locator("#in-result")).to_contain_text("待整改")
+        assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        with page.expect_download():
+            panel.locator("a[download]").first.click()
+        click("exit")
+        page.reload()
+        page.locator(".tile").filter(has_text="进度与质量").click()
+        click("fabrication")
+        click("issues")
+        click("view")
+        expect(panel.locator("#in-result")).to_contain_text("待整改")
+        assert not errors
+        browser.close()

@@ -1,0 +1,215 @@
+/* 沿用工作台配色，标题和切换区固定，表格在自身容器中滚动。 */
+#industry {
+  margin: auto;
+  padding: 0;
+  width: min(1080px, 96vw);
+  height: min(900px, 95dvh);
+  max-width: 96vw;
+  background: #f4f7fb;
+  color: #173751;
+  border: 0;
+  border-radius: 16px;
+  font:
+    14px/1.6 'Microsoft YaHei',
+    sans-serif;
+}
+#industry[open] {
+  display: flex;
+  flex-direction: column;
+}
+#industry::backdrop {
+  background: #12283fa3;
+}
+#industry :is(header, nav, .in-bar) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#industry header {
+  padding: 18px 22px 10px;
+  background: white;
+  justify-content: space-between;
+}
+#industry h2 {
+  font-size: 21px;
+  margin: 0;
+}
+#industry h3 {
+  font-size: 16px;
+  margin: 14px 0 8px;
+}
+#industry nav {
+  padding: 8px 22px 14px;
+  background: white;
+  border-bottom: 1px solid #dce5f0;
+}
+#industry article {
+  overflow: auto;
+  padding: 14px 22px 36px;
+  overscroll-behavior: contain;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+#industry :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #fff;
+  color: #244d72;
+  border: 1px solid #c8d7e6;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: normal;
+  gap: 5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#industry button:hover,
+#industry a:hover {
+  background: #e2f0ff;
+}
+#industry button.main {
+  color: white;
+  background: #126656;
+  border-color: #126656;
+}
+#industry button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+#industry [role='alert'] {
+  padding: 9px 22px;
+  background: #fff2d5;
+  color: #864908;
+  overflow-wrap: anywhere;
+  max-height: 16vh;
+  overflow: auto;
+  margin: 0;
+}
+#industry [role='alert']:empty {
+  display: none;
+}
+#industry .in-card,
+#industry details {
+  padding: 15px;
+  border-radius: 12px;
+  border: 1px solid #d9e3ec;
+  background: white;
+  margin: 10px 0;
+}
+#industry summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#industry .in-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(208px, 100%), 1fr));
+  gap: 8px 12px;
+  margin: 14px 0;
+}
+#industry label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  min-width: 0;
+}
+#industry :is(input, select, textarea) {
+  background: #fff;
+  border: 1px solid #c9d8e6;
+  border-radius: 7px;
+  padding: 9px;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+}
+#industry textarea,
+#industry pre {
+  font:
+    13px/1.55 Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#industry .in-scroll {
+  overflow: auto;
+  max-height: 300px;
+}
+#industry table {
+  width: 100%;
+  background: white;
+  border-collapse: collapse;
+}
+#industry :is(th, td) {
+  padding: 9px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid #dde5ed;
+}
+#industry th {
+  position: sticky;
+  top: 0;
+  color: #325677;
+  background: #e1ebf4;
+}
+#industry p {
+  margin: 9px 0;
+}
+#industry .in-list {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+#industry .in-list button {
+  justify-content: flex-start;
+  text-align: left;
+}
+#industry .in-signal {
+  font-size: 18px;
+  font-weight: 650;
+  color: #156956;
+}
+#industry .in-warn {
+  color: #a94c15;
+}
+#industry svg {
+  max-width: 100%;
+  height: 90px;
+  background: #f3f7f9;
+  border-radius: 7px;
+}
+#industry .in-stat {
+  background: white;
+  border-radius: 9px;
+  padding: 10px;
+  border: 1px solid #d9e7e8;
+}
+#industry .in-stat b {
+  display: block;
+  font-size: 19px;
+}
+#industry .in-bar {
+  margin: 12px 0;
+}
+@media (max-width: 600px) {
+  #industry header,
+  #industry nav,
+  #industry article {
+    padding: 10px;
+    gap: 5px;
+  }
+  #industry nav button {
+    font-size: 12px;
+    padding: 6px;
+  }
+  #industry h2 {
+    font-size: 17px;
+  }
+  #industry .in-card {
+    padding: 10px;
+  }
+}

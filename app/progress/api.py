@@ -240,6 +240,8 @@ def progress_router(repo: Repository) -> APIRouter:
                     ],
                     "进度": data["rows"],
                     "现场问题": data["issues"],
+                    # 有制造异常时再加明细页，兼容既有四表模板。
+                    **({"制造异常": data["fabrication"]} if data.get("fabrication") else {}),
                     "调配方案": [dict(**r["data"], id=r["id"]) for r in data["scenarios"]],
                 },
                 f"field-{key}",

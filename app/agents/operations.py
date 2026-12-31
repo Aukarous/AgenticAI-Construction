@@ -15,6 +15,15 @@ class OperationsAgent(Specialist):
 
     def analyze(self, context: Context) -> Finding:
         """保留运维提出的限制和待复核事项。"""
+        if context.maintenance:
+            facts = context.maintenance
+            return self.finding(
+                "；".join(facts[:3]),
+                "核实手册版本、维修后复测和保修边界。",
+                sources=[facts[0], *facts[3:]],
+                missing=[f for f in facts if f.startswith(("缺", "保修资料", "依据已"))],
+                risks=["核实设备能力及检修通道，草稿未派发"],
+            )
         p = context.change.inputs
         missing = [] if p.operations_note else ["缺少维护和更换条件说明"]
         if p.requires_fm_review:

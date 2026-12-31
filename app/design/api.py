@@ -148,7 +148,10 @@ def design_router(repo: Repository) -> APIRouter:
                     if (
                         r["topic"] == "高度与体量"
                         and r["status"] == "缺证"
-                        and not any(v.topic == r["topic"] for v in site.surveys)
+                        and not any(
+                            v.topic == r["topic"] and v.region in (brief.zone, "全地块")
+                            for v in site.surveys
+                        )
                         and r["source"] == site.source
                     ):
                         r.update(status="不适用", advice="转入逐方案规则核对")

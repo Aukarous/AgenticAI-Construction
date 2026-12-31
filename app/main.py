@@ -151,6 +151,8 @@ def create_app(
             '<script defer src="/workbench/field.js"></script>'
             '<link rel="stylesheet" href="/workbench/design.css">'
             '<script defer src="/workbench/design.js"></script>'
+            '<link rel="stylesheet" href="/workbench/industry.css">'
+            '<script defer src="/workbench/industry.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
@@ -260,8 +262,10 @@ def create_app(
     router.include_router(change_router(changes))
     from app.design.api import design_router
     from app.inspections.api import field_router
+    from app.operations.api import industry_router
     from app.progress.api import progress_router
 
+    router.include_router(industry_router(repository))
     router.include_router(design_router(repository))
     router.include_router(ledger_router(repository))
     router.include_router(progress_router(repository))

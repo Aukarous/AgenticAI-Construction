@@ -77,7 +77,9 @@ def layers(site: Site) -> Layers:
 def feasibility(brief: Brief, site: Site) -> dict[str, Any]:
     """按真实交叠和统计日分列风险。接触边界不等于有通行宽度。"""
     shapes = layers(site)
-    risks = [v.model_dump(mode="json") for v in site.surveys]
+    risks = [
+        v.model_dump(mode="json") for v in site.surveys if v.region in (brief.zone, "全地块")
+    ]
 
     def flag(
         topic: str, region: str, status: str, advice: str, discipline: str, **facts: object

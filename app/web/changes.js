@@ -126,6 +126,7 @@
       ${rows.map(t=>`<button class="docbutton" data-change="${t.id}">${safe(t.name)} · ${labels[t.raw.status]}</button>`).join('')}
       <div class="bottom">
       ${expert.key==='planning_risk'?'<button class="btn" data-design="home">可行性与方案比选</button>':''}
+      ${expert.key==='operations'?'<button class="btn" data-industry="operations">设备与工单</button>':''}
       ${ledgerTitle?`<button class="btn" data-measure="${expert.key}">${ledgerTitle}</button>`:''}
       <button class="btn primary" data-specialist="${expert.key}">发起专项分析</button></div>`);
   };
@@ -291,7 +292,7 @@
       const selected=data.getAll('specialist');
       const launch=event.submitter?.value==='run';
       if (!selected.length){warning.textContent='至少选择一个专业。';return;}
-      const change={design_id:v.design_id||null,report_refs:data.getAll('report_ref').filter(Boolean).map(Number),issue_refs:data.getAll('issue_ref').filter(Boolean).map(Number),analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
+      const change={maintenance_id:v.maintenance_id||null,design_id:v.design_id||null,report_refs:data.getAll('report_ref').filter(Boolean).map(Number),issue_refs:data.getAll('issue_ref').filter(Boolean).map(Number),analysis_ids:data.getAll('analysis').filter(Boolean).map(Number),inputs:inputs(form),high_risk:data.has('high_risk'),specialists:selected,
         parallel:data.get('execution')==='parallel',
         documents:refs.map(({chunk_id,excerpt_start,agent})=>({chunk_id,excerpt_start,agent}))};
       for(const name of ['title','zone','requested_by','option_a','option_b','reason']) change[name]=data.get(name);

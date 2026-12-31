@@ -88,7 +88,17 @@ def join(db: DB, options: Report) -> Data:
                     )
                 )
         row["quality"] = quality
+    from app.fabrication.issues import outstanding
+
+    fabrication = outstanding(db, day)
+    for row in source["rows"]:
+        row["fabrication"] = [
+            i["id"]
+            for i in fabrication
+            if (i["activity_id"], i["zone_id"]) == (row["activity_id"], row["zone_id"])
+        ]
     return dict(
+        fabrication=fabrication,
         **source,
         **options.model_dump(mode="json"),
         issues=opened,
