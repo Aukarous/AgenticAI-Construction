@@ -46,7 +46,10 @@ MAXIMUM = re.compile(
 
 def threshold(text: str, match: re.Match[str]) -> tuple[str, str] | None:
     """仅在当前分句内配对对象与比较符。无方向或上下限混写时留给手录。"""
-    prefix = re.split("[，,；;。\n]", text[: match.start()])[-1]
+    # 前一个带单位数值也终止比较符的作用域，兼容“且、并且”等连续条件。
+    left = text[: match.start()]
+    previous = list(VALUE.finditer(left))
+    prefix = re.split("[，,；;。\n]", left[previous[-1].end() if previous else 0 :])[-1]
     suffix = text[match.end() :].lstrip()
     terms = {
         **TERMS,
@@ -57,11 +60,26 @@ def threshold(text: str, match: re.Match[str]) -> tuple[str, str] | None:
     }
     candidates = [(prefix.rfind(k), v) for k, v in terms.items() if k in prefix]
     unit = UNITS[match.group(2)]
-    metric = (
-        max(candidates)[1]
-        if candidates
-        else {"层": "floors", "%": "coverage", "倍": "far", "m²": "area"}.get(unit, "height")
-    )
+    if not candidates:
+        if not re.fullmatch(r"\s*(?:height|限高|建筑限高)\s*[:：]?\s*", prefix, re.I):
+            return None
+        metric = "height"
+    else:
+        metric = max(candidates)[1]
+    if (
+        unit
+        != {
+            "height": "m",
+            "setback": "m",
+            "daylight": "m",
+            "area": "m²",
+            "public": "m²",
+            "coverage": "%",
+            "far": "倍",
+            "floors": "层",
+        }[metric]
+    ):
+        return None
     lower = bool(MINIMUM.search(prefix) or suffix.startswith("以上"))
     upper = bool(MAXIMUM.search(prefix) or suffix.startswith("以下"))
     if lower and upper:
@@ -71,6 +89,20 @@ def threshold(text: str, match: re.Match[str]) -> tuple[str, str] | None:
         if not re.fullmatch(r"\s*(?:height|限高|高度上限)\s*[:：]?\s*", prefix, re.I):
             return None
     return metric, "min" if lower else "max"
+
+
+def parse_clause(excerpt: str) -> list[dict[str, Any]]:
+    """对原句的每个数值配对，未识别的条件始终显式保留。"""
+    rows = []
+    for match in VALUE.finditer(excerpt):
+        number, unit = match.groups()
+        binding = threshold(excerpt, match)
+        if not binding or float(number) > 1e9:
+            rows.append(dict(pending=True, value=match.group(), reason="指标、单位或方向待核"))
+        else:
+            metric, op = binding
+            rows.append(dict(metric=metric, op=op, unit=UNITS[unit], limit=float(number)))
+    return rows
 
 
 def extract(repo: Repository, request: Extract) -> list[dict[str, Any]]:
@@ -108,32 +140,23 @@ def extract(repo: Repository, request: Extract) -> list[dict[str, Any]]:
                 raise ChangeError("无法核实原句，请使用本地提取") from exc
         for line in lines:
             excerpt = line.strip()[:500]
-            for match in VALUE.finditer(excerpt):
-                if not 0 <= float(match.group(1)) <= 1e9:
-                    continue
-                number, unit = match.groups()
-                binding = threshold(excerpt, match)
-                if not binding:
-                    continue
-                metric, op = binding
-                result.append(
-                    dict(
-                        version=request.version,
-                        chunk=key,
-                        page=page["page"],
-                        source=f"资料 #{request.version} 第 {page['page']} 页",
-                        excerpt=excerpt,
-                        metric=metric,
-                        limit=float(number),
-                        unit=UNITS[unit],
-                        op=op,
-                        mode="需论证"
+            for value in parse_clause(excerpt):
+                value.update(
+                    version=request.version,
+                    chunk=key,
+                    page=page["page"],
+                    source=f"资料 #{request.version} 第 {page['page']} 页",
+                    excerpt=excerpt,
+                )
+                if not value.get("pending"):
+                    value["mode"] = (
+                        "需论证"
                         if re.search("论证|说明理由", excerpt)
                         else "指导意见"
                         if re.search("建议|宜", excerpt)
-                        else "硬约束",
+                        else "硬约束"
                     )
-                )
+                result.append(value)
                 if len(result) >= 100:
                     return result
         if request.model:

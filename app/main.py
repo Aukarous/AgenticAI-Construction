@@ -50,6 +50,9 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         """仅在服务真正启动时初始化存储。"""
         repository.initialize()
+        from app.evaluation.jobs import resume
+
+        await run_in_threadpool(resume, repository)
         from app.checks.service import process
 
         # 上次未提交结论的任务可从已冻结的资料重新计算。
@@ -153,6 +156,8 @@ def create_app(
             '<script defer src="/workbench/design.js"></script>'
             '<link rel="stylesheet" href="/workbench/industry.css">'
             '<script defer src="/workbench/industry.js"></script>'
+            '<link rel="stylesheet" href="/workbench/evaluation.css">'
+            '<script defer src="/workbench/evaluation.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 
@@ -261,10 +266,12 @@ def create_app(
     router.include_router(model_router(config))
     router.include_router(change_router(changes))
     from app.design.api import design_router
+    from app.evaluation.api import router_for as evaluation_router
     from app.inspections.api import field_router
     from app.operations.api import industry_router
     from app.progress.api import progress_router
 
+    router.include_router(evaluation_router(repository))
     router.include_router(industry_router(repository))
     router.include_router(design_router(repository))
     router.include_router(ledger_router(repository))

@@ -461,6 +461,12 @@
   const originalDetail=window.agentDetail;
   /** @param {number} index @return {void} */
   window.agentDetail=index=>{
+    // 首屏先画出内置卡片。专业目录尚在请求时，仍能打开已接通的运维面板。
+    if (!ready && agents[index]?.name === '设施运维') {
+      show('设施运维', '<p>查看本项目的设备、运行记录和维修依据。</p>' +
+        '<button type="button" class="btn primary" data-industry="operations">设备与工单</button>');
+      return;
+    }
     originalDetail(index);
     if (!agents[index]?.service&&index!==0) content.querySelector('[data-start]')?.remove();
   };

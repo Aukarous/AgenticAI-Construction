@@ -89,6 +89,7 @@
     mapping_id: '构件关联版本',
     batch_id: '批次',
     log_id: '日志版本',
+    repaired_at: '整改完成时间（含时区，默认当前）',
     run_id: '分析版本',
     layer: '起始层',
     until: '截止层（含）',
@@ -282,7 +283,7 @@
   }
   function diagnosis(d) {
     const id = d.id;
-    return `<h3>运行诊断 #${id} · ${e(d.code)}</h3><p class="in-signal">${e(d.status)} · ${e(d.hypothesis)}</p><p>${e(d.start)} 至 ${e(d.end)} · ${d.count}/${d.expected} 条 · ${e(d.rule)}</p>
+    return `<button data-sample="equipment" data-source="${id}">加入评测</button><h3>运行诊断 #${id} · ${e(d.code)}</h3><p class="in-signal">${e(d.status)} · ${e(d.hypothesis)}</p><p>${e(d.start)} 至 ${e(d.end)} · ${d.count}/${d.expected} 条 · ${e(d.rule)}</p>
  ${strips({ 保修: d.warranty, 异常信号: d.signals.length, 待补依据: d.missing.length, 在办工单: d.open_tickets.length })}
  <p>${e(d.asset.terms || '保修条件待核')} · ${e(d.asset.source)} · ${e(d.asset.basis)}</p>
  <p class="in-warn">${e([...d.signals, ...d.missing].join(' · '))}</p>
@@ -324,7 +325,7 @@
   }
   function report(d) {
     const id = d.id;
-    return `<h3>分层筛查 #${id} · ${e(d.batch.code)}</h3><p class="in-signal">${e(d.status)} · ${e(d.advice)}</p><p>第 ${d.layer}–${d.until} 层 · ${e(d.batch.source)} · ${e(d.rule)}</p>
+    return `<button data-sample="manufacturing" data-source="${id}">加入评测</button><h3>分层筛查 #${id} · ${e(d.batch.code)}</h3><p class="in-signal">${e(d.status)} · ${e(d.advice)}</p><p>第 ${d.layer}–${d.until} 层 · ${e(d.batch.source)} · ${e(d.rule)}</p>
  ${strips({ '成熟度 °C·h': d.maturity, '批次目标 °C·h': d.batch.required, 风险项: d.flags.length, 缺项: d.missing.length })}
  <p class="in-warn">${e([...d.flags, ...d.missing].join(' · '))}</p>
  ${table(Object.values(d.metrics), ['label', 'value', 'unit', 'limit', 'direction', 'layer', 'source'])}
@@ -336,13 +337,18 @@
   }
   function reviewIssue(v) {
     const done = v.status === '已关闭';
+    const ok = v.status === '复核通过';
+    const waiting = v.status === '待复核';
+    const form = fields('Follow', {}, waiting || ok ? ['action', 'repaired_at'] : ['action', 'run_id']);
+    const correction = waiting ? btn('verify', '以新监测记录复核', v.id, true) : btn('correct', '登记整改', v.id, true);
+    const closing = ok ? btn('verify', '依据更新后重新复核', v.id) + btn('archiveIssue', '关闭异常', v.id) : '';
     return `<h3>制造异常 #${v.id} · ${e(v.status)}</h3><p>${e([v.record, v.component, v.activity_id, v.zone_id, v.advice].join(' · '))}</p><p>${e([...v.flags, ...v.missing].join(' · '))}</p>
  ${table(
    v.events.map((t) => ({ ...t.data, author: t.author, created: t.created })),
    ['created', 'author', 'status', 'note', 'run_id'],
  )}
  ${btn('readRun', '查看分析依据', v.run_id)}
- ${done ? '' : box('登记处理', fields('Follow', {}, v.status === '待复核' ? ['action'] : ['action', 'run_id']) + (v.status === '待复核' ? btn('verify', '以新监测记录复核', v.id, true) : btn('correct', '登记整改', v.id, true)) + (v.status === '复核通过' ? btn('archiveIssue', '关闭异常', v.id) : ''))}
+ ${done ? '' : box('登记处理', form + correction + closing)}
  ${evidence(v.id)}`;
   }
   function exportsOf(row) {
@@ -536,7 +542,7 @@
       await refresh();
       if (k === 'view') render('issues');
     }
-    if (k === 'archive') await refresh();
+    if (['archive', 'issues'].includes(k)) await refresh();
     if (k in home || k in build || k in shared) {
       render(k);
       return;
@@ -687,6 +693,8 @@
     if (['correct', 'verify', 'archiveIssue'].includes(k)) {
       const data = await post(p + 'issues/' + id + '/events', {
         ...v,
+        note:v.note || (k==='archiveIssue'?'关闭异常':''),
+        run_id: k==='verify'?v.run_id:undefined,
         action: { correct: 'repair', verify: 'recheck', archiveIssue: 'close' }[k],
       });
       await refresh();

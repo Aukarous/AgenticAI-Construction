@@ -596,6 +596,7 @@
     if (r.kind === 'batch')
       html +=
         '<details><summary>本地评测</summary><p>填写独立核对的预期分组，限入围、冲突、待论证、待补证。按名称逐案比对。</p><label>预期分组<textarea id="ds-gold" placeholder="{&quot;甲&quot;:&quot;入围&quot;,&quot;乙&quot;:&quot;冲突&quot;}"></textarea></label><label>人工修订次数<input id="ds-edits" type="number" min="0" value="0"></label><label>人工用时（分钟，可选）<input id="ds-minutes" type="number" min="0"></label>' +
+        d.rows.map(r=>'<button data-sample="design" data-source="'+Number(id)+'" data-subject="'+e(r.name)+'">加入评测 · '+e(r.name)+'</button>').join('')+
         btn('benchmark', '评测本批次', id) +
         '</details>';
     if (r.kind === 'benchmark')
@@ -771,7 +772,7 @@
         model: action === 'model',
       });
       find('#ds-candidates').innerHTML =
-        lines.map((v, i) => btn('candidate', v.excerpt + ' · ' + v.limit + v.unit, i)).join('') ||
+        lines.map((v,i)=>'<div><button data-sample="planning" data-source="'+Number(v.chunk)+'" data-subject="'+e(v.excerpt)+'">加入评测</button>'+ (v.pending ? '<p>待核 · '+e(v.value)+' · '+e(v.excerpt)+'</p>' : btn('candidate', v.excerpt + ' · ' + v.limit + v.unit, i))+'</div>').join('') ||
         '未找到候选条款';
       find('#ds-candidates').lines = lines;
     }

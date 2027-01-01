@@ -1,6 +1,9 @@
 """制造复核记录及按施工活动归档的现场问题。"""
 
+from datetime import datetime, timezone
 from typing import Literal
+
+from pydantic import AwareDatetime
 
 from app.changes.schemas import ChangeError
 from app.operations.schemas import Key, Link
@@ -14,6 +17,7 @@ class Follow(Record):
     action: Literal["repair", "recheck", "close"]
     note: Text
     run_id: Key | None = None
+    repaired_at: AwareDatetime | None = None
 
 
 def decision(db: DB, key: int, item: Link) -> int:
@@ -79,6 +83,14 @@ def issue(db: DB, key: int, day: str = "9999-12-31") -> Data:
     )
 
 
+def current(db: DB, data: Data) -> bool:
+    """关闭和复核共用最新批次、最新日志判断。"""
+    return records(db, "fab_log", data["batch_id"])[-1]["id"] == data["log_id"] and not any(
+        r["title"] == data["batch"]["code"] and r["id"] > data["batch_id"]
+        for r in records(db, "fab_batch")
+    )
+
+
 def follow(db: DB, key: int, request: Follow) -> Data:
     """复核使用新的同构件日志，换版时保留两组限值供回看。"""
     item = issue(db, key)
@@ -86,23 +98,34 @@ def follow(db: DB, key: int, request: Follow) -> Data:
     state = item["status"]
     run = get(db, item["run_id"], "fab_run")
     b = run["data"]["batch"]
+    if request.action != "repair" and request.repaired_at:
+        raise ChangeError("只有登记整改可填写完成时间")
     if request.action != "recheck" and request.run_id:
         raise ChangeError("只有复核事件能引用复算版本")
     if request.action == "repair" and state in {"待整改", "复核未过", "复核通过"}:
+        stamp = request.repaired_at or datetime.now(timezone.utc)
+        if stamp > datetime.now(timezone.utc):
+            raise ChangeError("整改时间不能在未来", 409)
+        request = request.model_copy(update={"repaired_at": stamp.astimezone(timezone.utc)})
         status = "待复核"
-    elif request.action == "recheck" and request.run_id and state == "待复核":
+    elif request.action == "recheck" and request.run_id and state in {"待复核", "复核通过"}:
+        if state == "复核通过" and current(db, get(db, last["run_id"], "fab_run")["data"]):
+            raise ChangeError("依据未发生变化", 409)
         updated = get(db, request.run_id, "fab_run")
-        original = get(db, run["parent"], "fab_log")
+        repair = next(ev for ev in reversed(item["events"]) if ev["data"]["action"] == "repair")
+        stamp = datetime.fromisoformat(repair["data"].get("repaired_at") or repair["created"])
         fresh = get(db, updated["parent"], "fab_log")
         v = updated["data"]
         scope = ("code", "component", "activity", "zone", "mix", "device")
         if (
             any(v["batch"][k] != b[k] for k in scope)
-            or fresh["id"] <= original["id"]
-            or fresh["id"] != records(db, "fab_log", v["batch_id"])[-1]["id"]
+            or fresh["id"] <= repair["id"]
+            or not current(db, v)
+            or datetime.fromisoformat(v["window"][0]["time"]) <= stamp
+            or datetime.fromisoformat(v["window"][-1]["time"]) > datetime.now(timezone.utc)
             or any(ev["data"].get("run_id") == request.run_id for ev in item["events"])
         ):
-            raise ChangeError("请使用同一对象的新日志复核", 409)
+            raise ChangeError("请使用同一对象、整改后实测、当前版的新日志复核", 409)
         reference = next(
             (
                 get(db, r["data"]["run_id"], "fab_run")["data"]
@@ -111,7 +134,6 @@ def follow(db: DB, key: int, request: Follow) -> Data:
             ),
             run["data"],
         )
-        from datetime import datetime
 
         if (
             datetime.fromisoformat(v["window"][-1]["time"])
@@ -122,10 +144,7 @@ def follow(db: DB, key: int, request: Follow) -> Data:
         status = "复核通过" if v["status"] == "未触发" else "复核未过"
     elif request.action == "close" and state == "复核通过":
         check = get(db, last["run_id"], "fab_run")["data"]
-        if records(db, "fab_log", check["batch_id"])[-1]["id"] != check["log_id"] or any(
-            r["title"] == b["code"] and r["id"] > check["batch_id"]
-            for r in records(db, "fab_batch")
-        ):
+        if not current(db, check):
             raise ChangeError("日志发生变化，请补录复核", 409)
         status = "已关闭"
     else:

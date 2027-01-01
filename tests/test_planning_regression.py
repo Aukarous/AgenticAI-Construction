@@ -64,13 +64,17 @@ def test_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
                 """按真实片段结构读取。"""
                 return conn
 
-        doc = "高度不得超过16米，退界不得小于5米。公共空间应大于等于100平方米。"
+        doc = "高度不得超过16米且退界不得小于5米。公共空间应大于等于100平方米。道路宽度不小于6米。"
         conn.execute("CREATE TABLE usable_chunks(id int,payload text,version_id int)")
         conn.execute(
             "INSERT INTO usable_chunks VALUES(1,?,1)", [json.dumps(dict(page=1, text=doc))]
         )
         monkeypatch.setattr(evidence, "snapshot", lambda *args: [])
         items = evidence.extract(Project(), Extract(version=1))
+        pending = items.pop()
+        assert (
+            pending["pending"] and "道路宽度" in pending["excerpt"] and "metric" not in pending
+        )
         for line in items:
             line.pop("page")
         assert [i["op"] for i in items] == ["max", "min", "min"]

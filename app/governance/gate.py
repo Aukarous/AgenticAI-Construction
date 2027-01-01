@@ -26,6 +26,10 @@ batch_verified: ContextVar[str] = ContextVar("batch_verified", default="")
 session: ContextVar[str] = ContextVar("session", default="")
 
 
+# 后台回放只接收本任务实际产生的调用编号，不靠最近一条全局调用猜测关联。
+call_ids: ContextVar[list[str] | None] = ContextVar("call_ids", default=None)
+
+
 def bind(purpose: str, versions: list[int], extra: str = "") -> None:
     """来源仅从服务端已解析的版本或已计算的结果中取得。"""
     origin.set((purpose, tuple(sorted(set(versions))), extra))
@@ -194,6 +198,9 @@ def authorize(
             state = "denied"
             detail["reason"] = blocked
         audit(db, state, task, detail)
+        linked = call_ids.get()
+        if linked is not None:
+            linked.append(task)
     if blocked:
         raise LibraryError(blocked, 403)
     return task, destination

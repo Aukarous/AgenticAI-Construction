@@ -196,50 +196,8 @@ def diagnose(db: DB, path: Path, q: Query, after: str = "") -> Data:
             (key, start.isoformat(), end.isoformat()),
         )
     ]
+    metrics, signals, gaps, report = assess(a, items, start)
     required = a["window"] // a["period"]
-    gaps = []
-    period = timedelta(minutes=a["period"])
-    if len(items) != required or any(
-        datetime.fromisoformat(v["time"]) != start + (i + 1) * period
-        for i, v in enumerate(items)
-    ):
-        gaps.append("采样不连续或窗口未覆盖")
-    metrics = {}
-    signals = []
-    for field, label, limit, unit, high in [
-        ("fan", "风机转速", a["fan_limit"], "%", True),
-        ("flow_m3s", "送风量", a["flow_min"], "m³/s", False),
-        ("pressure_pa", "过滤器压差", a["pressure_max"], "Pa", True),
-    ]:
-        values = [v[field] for v in items if v["valid"] and v[field] is not None]
-        if len(values) != required:
-            gaps.append(label + " 缺测或无效")
-        mean = sum(values) / len(values) if values else None
-        exceeded = mean is not None and (mean > limit if high else mean < limit)
-        longest = streak = 0
-        for v in items:
-            hit = (
-                v["valid"]
-                and v[field] is not None
-                and (v[field] > limit if high else v[field] < limit)
-            )
-            streak = streak + 1 if hit else 0
-            longest = max(streak, longest)
-        metrics[field] = dict(
-            label=label,
-            mean=round(mean, 5) if mean is not None else None,
-            unit=unit,
-            limit=limit,
-            count=len(values),
-            longest_minutes=None if gaps else longest * a["period"],
-            direction="上限" if high else "下限",
-        )
-        if exceeded:
-            signals.append(label + ("偏高" if high else "偏低"))
-    report = "缺证" if gaps else "异常" if signals else "正常"
-    if gaps:
-        for measure in metrics.values():
-            measure["longest_minutes"] = None
     if after and end > datetime.now(timezone.utc):
         raise ChangeError("未来读数不能用于复测", 409)
     # 不允许把局部缺测的时长误标为连续异常。
@@ -319,3 +277,54 @@ def diagnose(db: DB, path: Path, q: Query, after: str = "") -> Data:
         ),
         **result,
     )
+
+
+def assess(
+    a: Data, items: list[Data], start: datetime
+) -> tuple[Data, list[str], list[str], str]:
+    """实时诊断和隔离评测共用窗口判定，仅读取冻结的设备参数和实测值。"""
+    required = a["window"] // a["period"]
+    gaps = []
+    period = timedelta(minutes=a["period"])
+    if len(items) != required or any(
+        datetime.fromisoformat(v["time"]) != start + (i + 1) * period
+        for i, v in enumerate(items)
+    ):
+        gaps.append("采样不连续或窗口未覆盖")
+    metrics = {}
+    signals = []
+    for field, label, limit, unit, high in [
+        ("fan", "风机转速", a["fan_limit"], "%", True),
+        ("flow_m3s", "送风量", a["flow_min"], "m³/s", False),
+        ("pressure_pa", "过滤器压差", a["pressure_max"], "Pa", True),
+    ]:
+        values = [v[field] for v in items if v["valid"] and v[field] is not None]
+        if len(values) != required:
+            gaps.append(label + " 缺测或无效")
+        mean = sum(values) / len(values) if values else None
+        exceeded = mean is not None and (mean > limit if high else mean < limit)
+        longest = streak = 0
+        for v in items:
+            hit = (
+                v["valid"]
+                and v[field] is not None
+                and (v[field] > limit if high else v[field] < limit)
+            )
+            streak = streak + 1 if hit else 0
+            longest = max(streak, longest)
+        metrics[field] = dict(
+            label=label,
+            mean=round(mean, 5) if mean is not None else None,
+            unit=unit,
+            limit=limit,
+            count=len(values),
+            longest_minutes=None if gaps else longest * a["period"],
+            direction="上限" if high else "下限",
+        )
+        if exceeded:
+            signals.append(label + ("偏高" if high else "偏低"))
+    report = "缺证" if gaps else "异常" if signals else "正常"
+    if gaps:
+        for measure in metrics.values():
+            measure["longest_minutes"] = None
+    return metrics, signals, gaps, report

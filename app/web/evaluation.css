@@ -1,0 +1,182 @@
+/* 本机评测对话框在桌面和窄屏使用相同的阅读顺序。 */
+#ev-open {
+  color: #12635e;
+  border: 1px solid #9fcac4;
+  background: #f1faf8;
+  border-radius: 10px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#ev {
+  width: min(1050px, 96vw);
+  height: min(89dvh, 910px);
+  padding: 0;
+  border: 0;
+  background: #f3f7f8;
+  color: #143944;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 20px 90px #132b3755;
+}
+#ev[open] {
+  display: flex;
+  flex-direction: column;
+}
+#ev::backdrop {
+  background: #10263370;
+}
+#ev header,
+#ev nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  background: white;
+  padding: 12px 20px;
+}
+#ev header {
+  justify-content: space-between;
+  border-bottom: 1px solid #e2ebed;
+}
+#ev h2,
+#ev h3,
+#ev p {
+  margin: 5px 0;
+  line-height: 1.55;
+}
+#ev h2 {
+  font-size: 20px;
+}
+#ev h3 {
+  font-size: 16px;
+}
+#ev article {
+  padding: 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+#ev section {
+  padding: 16px;
+  background: white;
+  border: 1px solid #d9e6e6;
+  border-radius: 12px;
+  margin-bottom: 9px;
+  min-width: 0;
+}
+#ev button,
+#ev input,
+#ev select,
+#ev textarea {
+  font: inherit;
+  padding: 8px;
+  border-radius: 8px;
+  color: inherit;
+  border: 1px solid #bfd5d4;
+  background: white;
+  max-width: 100%;
+  min-width: 0;
+}
+#ev button {
+  cursor: pointer;
+  margin: 2px;
+  color: #12534f;
+}
+#ev button.ev-main,
+#ev button:hover {
+  background: #10635d;
+  color: white;
+}
+#ev pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: #ebf3f5;
+  padding: 10px;
+}
+#ev small,
+#ev summary {
+  color: #32665d;
+}
+#ev summary {
+  cursor: pointer;
+}
+#ev label {
+  display: block;
+  margin: 9px 0;
+  font-weight: 600;
+}
+#ev input:not([type='checkbox']),
+#ev select,
+#ev textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+#ev textarea {
+  min-height: 78px;
+}
+#ev input[type='checkbox'] {
+  accent-color: #136660;
+}
+#ev [hidden],
+#ev [role='alert']:empty {
+  display: none;
+}
+#ev [role='alert'] {
+  color: #9b3524;
+  padding: 6px 16px;
+}
+#ev .ev-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+  gap: 10px;
+}
+#ev .ev-grid label {
+  min-width: 0;
+}
+@media (max-width: 780px) {
+  #ev-open {
+    font-size: 12px;
+    padding: 5px;
+  }
+  #ev header,
+  #ev nav,
+  #ev article {
+    padding: 9px;
+  }
+  #ev nav button {
+    font-size: 13px;
+    padding: 6px;
+  }
+}
+
+.ev-tools:not(:empty) {
+  display: flex;
+  justify-content: end;
+  padding: 4px 0 8px;
+}
+
+/* 浏览器可能先完成布局、随后才发出媒体查询变更事件。 */
+@media (max-width: 1250px) {
+  header .user #ev-open {
+    display: none;
+  }
+}
+
+#ev ul {
+  background: #fff6e6;
+  padding: 10px 12px 10px 30px;
+  border-radius: 9px;
+  color: #80430b;
+}
+#ev nav {
+  overflow-y: auto;
+  max-height: 31dvh;
+}
+#ev pre {
+  max-width: 100%;
+}

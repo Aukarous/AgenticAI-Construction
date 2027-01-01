@@ -142,8 +142,17 @@ def inspect(db: DB, q: Run) -> Data:
     """压力按层回归，成熟度采用相邻温度梯形积分，断档不外推。"""
     log = get(db, q.log_id, "fab_log")
     version = get(db, log["parent"], "fab_batch")
+    result = assess(q, version["data"], log["data"]["rows"], version["id"])
     b = Batch.model_validate(version["data"])
-    series = [Layer(**x) for x in log["data"]["rows"] if not q.until or x["layer"] <= q.until]
+    return dict(
+        id=save(db, "fab_run", b.code, result, q.log_id, "fab-run:" + digest(result)), **result
+    )
+
+
+def assess(q: Run, config: Data, rows: list[Data], batch_id: int) -> Data:
+    """完整日志和当时参数作为唯一输入，不查询当前批次或创建业务事件。"""
+    b = Batch.model_validate(config)
+    series = [Layer(**x) for x in rows if not q.until or x["layer"] <= q.until]
     if q.until and (not series or series[-1].layer != q.until):
         raise ChangeError("截止层无原始记录")
     if not series or q.layer not in {x.layer for x in series}:
@@ -242,7 +251,7 @@ def inspect(db: DB, q: Run) -> Data:
     status = "待补证" if missing else "异常" if flags or immature else "未触发"
     result = dict(
         batch=b.model_dump(mode="json"),
-        batch_id=version["id"],
+        batch_id=batch_id,
         log_id=q.log_id,
         layer=q.layer,
         until=latest.layer,
@@ -269,9 +278,7 @@ def inspect(db: DB, q: Run) -> Data:
     result["trace"] = [
         {**v, "start": v["start"].isoformat(), "end": v["end"].isoformat()} for v in trace
     ]
-    return dict(
-        id=save(db, "fab_run", b.code, result, q.log_id, "fab-run:" + digest(result)), **result
-    )
+    return result
 
 
 def check(db: DB, p: Proposal) -> Data:

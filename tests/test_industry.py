@@ -237,7 +237,7 @@ def test_lifecycle(client: TestClient) -> None:
     excel = c.get(URL + export + "?format=xlsx")
     assert "制造异常" in load_workbook(BytesIO(excel.content)).sheetnames
     endpoint = f"/fabrication/issues/{issue['id']}/events"
-    send(c, endpoint, action="repair", note="检查记录")
+
     assert c.post(URL + endpoint, json=dict(action="close", note="关闭")).status_code == 409
     healthy = [
         {
@@ -250,11 +250,42 @@ def test_lifecycle(client: TestClient) -> None:
         }
         for v in layers()
     ]
-    new = analyze(healthy)
+    previous = analyze(healthy)
+    send(c, endpoint, action="repair", note="检查记录", repaired_at="2026-04-07T00:00:00Z")
+
+    def rejected(key: int) -> None:
+        """不允许将旧日志冒充新依据。"""
+        res = c.post(URL + endpoint, json=dict(action="recheck", note="复核", run_id=key))
+        assert res.status_code == 409, res.text
+
+    rejected(previous["id"])
+    from datetime import datetime, timedelta, timezone
+
+    def measured(offset: int) -> Data:
+        """用相对登记时间构造连续分层观测。"""
+        start = datetime(2026, 4, 8, tzinfo=timezone.utc) + timedelta(seconds=offset)
+        return analyze(
+            [
+                dict(row, time=(start + timedelta(hours=n)).isoformat())
+                for n, row in enumerate(healthy)
+            ]
+        )
+
+    rejected(measured(-172800)["id"])
+    new = measured(1)
     assert new["status"] == "未触发", new
     assert c.post(URL + root + str(allowed["id"]) + "/decision", json=choice).status_code == 409
     assert (
         send(c, endpoint, action="recheck", note="核对", run_id=new["id"])["status"]
+        == "复核通过"
+    )
+    send(c, "/fabrication/batches", **{**LOT, "revision": "2"})
+    assert c.post(URL + endpoint, json=dict(action="close", note="归档")).status_code == 409
+    rejected(measured(2)["id"])
+    batch = send(c, "/fabrication/batches", **{**LOT, "revision": "2"})["id"]
+    latest = measured(3)
+    assert (
+        send(c, endpoint, action="recheck", note="换版复算", run_id=latest["id"])["status"]
         == "复核通过"
     )
     assert send(c, endpoint, action="close", note="归档")["status"] == "已关闭"

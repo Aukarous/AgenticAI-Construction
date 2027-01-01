@@ -1064,6 +1064,32 @@ def test_design_workbench(site: str, width: int) -> None:
                     )
 
         press("home")
+        from test_knowledge import DOCS, META, pdf
+
+        doc = page.request.post(
+            site + DOCS + "/upload",
+            multipart={
+                **META,
+                "code": "LOCAL-PLAN",
+                "file": {
+                    "name": "check.pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": pdf("建筑高度不超过18米且退界不得小于5米。道路宽度不小于6米。"),
+                },
+            },
+        )
+        assert doc.ok, doc.text()
+        panel.locator("#ds-doc").fill(str(doc.json()["id"]))
+        press("extract")
+        hints = panel.locator("#ds-candidates")
+        expect(hints.locator("[data-design=candidate]")).to_have_count(2)
+        expect(hints).to_contain_text("待核")
+        expect(hints).to_contain_text("道路宽度")
+        hints.locator("[data-sample=planning]").first.click()
+        expect(page.locator("#ev-text textarea")).to_have_value(
+            "建筑高度不超过18米且退界不得小于5米"
+        )
+        page.locator("#ev [data-ev=exit]").click()
         fill("Brief", BRIEF)
         press("brief")
         expect(panel.locator("[role=alert]")).to_contain_text("#1")
@@ -1115,6 +1141,9 @@ def test_industry_panel(site: str, width: int) -> None:
         page.set_default_timeout(5000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        # 强制复现目录未就绪时的首次操作；另一个视口继续走真实目录。
+        if width == 1440:
+            page.route("**/api/v1/agents", lambda route: route.abort())
         page.goto(site)
         panel = page.locator("#industry")
 
@@ -1191,5 +1220,131 @@ def test_industry_panel(site: str, width: int) -> None:
         click("issues")
         click("view")
         expect(panel.locator("#in-result")).to_contain_text("待整改")
+        # 复核对话框能拒绝历史依据并允许同一人按新版本直接重核。
+        from datetime import datetime, timezone
+
+        fill({"note": "校核", "repaired_at": "2026-04-07T00:00:00Z"})
+        click("correct")
+        expect(panel.locator("#in-result")).to_contain_text("待复核")
+
+        def new_run(day: int, version: str) -> int:
+            """生成同对象不同版本的复核日志。"""
+
+            def send_form(path: str, **params: object) -> int:
+                """登记隔离服务的来源记录。"""
+                resp = page.request.post(site + "/api/v1/fabrication/" + path, data=params)
+                assert resp.ok, resp.text()
+                return int(resp.json()["id"])
+
+            bid = send_form("batches", **{**LOT, "revision": version})
+            log = send_form(
+                "logs/import",
+                batch_id=bid,
+                rows=[
+                    dict(
+                        row,
+                        pump=10,
+                        height=10,
+                        interval=20,
+                        ambient=10,
+                        time=datetime(2026, 4, day, i, tzinfo=timezone.utc).isoformat(),
+                    )
+                    for i, row in enumerate(layers())
+                ],
+            )
+            rid = send_form("runs", log_id=log)
+            click("issues")
+            click("view")
+            panel.locator("[name=run_id]").select_option(str(rid))
+            fill({"note": "复核新证据"})
+            return rid
+
+        new_run(6, "1")
+        click("verify")
+        expect(panel.locator("[role=alert]")).to_contain_text("新日志")
+        new_run(8, "1")
+        click("verify")
+        expect(panel.locator("#in-result")).to_contain_text("复核通过")
+        newest = new_run(9, "2")
+        click("archiveIssue")
+        expect(panel.locator("[role=alert]")).to_contain_text("补录复核")
+        click("verify")
+        expect(panel.locator("#in-result tbody tr").last).to_contain_text(str(newest))
+        expect(panel.locator("#in-result")).to_contain_text("复核通过")
+        click("archiveIssue")
+        expect(
+            panel.locator("#in-result"), panel.locator("[role=alert]").inner_text()
+        ).to_contain_text("已关闭")
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_evaluation_panel(site: str, width: int) -> None:
+    """本机评测、版本比对、证据回查、复盘路线图和导出双尺寸验收。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_industry import ASSET, samples
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport=dict(width=width, height=860))
+        page.set_default_timeout(6000)
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(site)
+
+        def send_ui(path: str, **values: object) -> None:
+            """建立本轮浏览器独享的历史输入。"""
+            response = page.request.post(site + "/api/v1" + path, data=values)
+            assert response.ok, response.text()
+
+        send_ui("/operations/assets/import", rows=[ASSET])
+        send_ui("/operations/readings/import", rows=samples())
+        send_ui("/operations/diagnoses", asset=ASSET["code"])
+        page.locator("#ev-open").click()
+        desk = page.locator("#ev")
+
+        def press(action: str) -> None:
+            """只在评测对话框操作，避免与业务台混淆。"""
+            desk.locator(f'[data-ev="{action}"]').first.click()
+
+        expect(desk).to_contain_text("设备运行诊断")
+        desk.locator("[data-ev=add][data-id=equipment]").click()
+        desk.locator("#ev-status").select_option(label="异常")
+        press("save")
+        press("launch")
+        expect(desk).to_contain_text("100.0%")
+        with page.expect_download():
+            press("download")
+        press("again")
+        expect(desk).to_contain_text("回放 #2")
+        desk.locator("#ev-prev").select_option("1")
+        press("diff")
+        expect(desk).to_contain_text("结果变化 0 项")
+        press("pilot")
+        desk.locator("[name=review]").fill("6")
+        desk.locator("[name=risk_ok]").check()
+        press("measure")
+        expect(desk).to_contain_text("缺少基线")
+        press("revise")
+        desk.locator("[name=manual]").fill("12")
+        desk.locator("[name=minimum]").fill("1")
+        press("measure")
+        expect(desk).to_contain_text("继续使用")
+        press("trace")
+        expect(desk).to_contain_text("冻结样本")
+        press("result")
+        press("inspect")
+        expect(desk).to_contain_text(ASSET["code"])
+        press("cases")
+        press("edit")
+        desk.locator("#ev-status").select_option(label="正常")
+        press("save")
+        expect(desk.locator("[name=sample]")).to_have_count(2)
+        assert desk.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        page.reload()
+        page.locator("#ev-open").click()
+        press("plan")
+        expect(desk).to_contain_text("继续使用")
         assert not errors
         browser.close()
