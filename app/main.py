@@ -158,6 +158,7 @@ def create_app(
             '<script defer src="/workbench/industry.js"></script>'
             '<link rel="stylesheet" href="/workbench/evaluation.css">'
             '<script defer src="/workbench/evaluation.js"></script>'
+            '<script defer src="/workbench/evidence.js"></script>'
         )
         return html.replace("</head>", assets + "</head>", 1)
 

@@ -708,6 +708,10 @@ def test_analysis_workbench(site: str, width: int) -> None:
         click("计算造价")
         expect(panel).to_contain_text("5200.00")
         expect(panel).to_contain_text("1200.00")
+        panel.locator('[data-sample="cost"]').click()
+        expect(page.locator("#ev-kind")).to_have_value("cost")
+        expect(page.locator("#ev-source option:checked")).to_contain_text("#5")
+        page.locator("#ev [data-ev=exit]").click()
         click("重新测算")
         panel.locator("#lg-base").select_option("3")
         click("核算隐含碳")
@@ -1217,6 +1221,16 @@ def test_industry_panel(site: str, width: int) -> None:
         page.reload()
         page.locator(".tile").filter(has_text="进度与质量").click()
         click("fabrication")
+        expect(panel.locator('[data-industry="view"]').first).to_be_visible()
+        # 慢响应时旧的批次按钮必须立即退出交互，下一次点击应落在整改记录上。
+        from playwright.sync_api import Route
+
+        def delay_catalog(route: Route) -> None:
+            """只延迟一次目录读取，保留项目真实响应。"""
+            time.sleep(0.35)
+            route.continue_()
+
+        page.route("**/api/v1/industry/options", delay_catalog, times=1)
         click("issues")
         click("view")
         expect(panel.locator("#in-result")).to_contain_text("待整改")
@@ -1321,6 +1335,13 @@ def test_evaluation_panel(site: str, width: int) -> None:
         desk.locator("#ev-prev").select_option("1")
         press("diff")
         expect(desk).to_contain_text("结果变化 0 项")
+        expect(desk).to_contain_text("对照 · 回放 #1")
+        expect(desk.locator("#ev-prev")).to_have_value("1")
+        page.reload()
+        expect(desk.locator("#ev-prev")).to_have_value("1")
+        with page.expect_download() as file:
+            press("download")
+        assert json.loads(file.value.path().read_text(encoding="utf8"))["diff"]["previous"] == 1
         press("pilot")
         desk.locator("[name=review]").fill("6")
         desk.locator("[name=risk_ok]").check()
@@ -1342,9 +1363,126 @@ def test_evaluation_panel(site: str, width: int) -> None:
         press("save")
         expect(desk.locator("[name=sample]")).to_have_count(2)
         assert desk.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        press("coverage")
+        form = desk.locator("#ev-fit")
+        form.locator("[name=name]").fill("复测台账")
+        form.locator("[name=inputs]").fill("读数")
+        form.locator("[name=purpose]").fill("诊断")
+        form.locator("[name=measure]").fill("复核用时")
+        form.locator("[name=manual]").fill("18")
+        desk.locator("[data-proof=screen]").click()
+        expect(desk).to_contain_text("优先分")
+        expect(desk).to_contain_text("复测台账")
+        press("local")
+        desk.locator("[data-proof=open-issues]").click()
+        expect(desk.locator("#ev-evidence-output")).to_contain_text("台账")
+        press("scenarios")
+        expect(desk).to_contain_text("推演历史")
         page.reload()
         page.locator("#ev-open").click()
         press("plan")
         expect(desk).to_contain_text("继续使用")
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_evidence_routes(site: str, width: int) -> None:
+    """本地真实台账完成测算、冻结、变更证据导出、个人修订及本机查询。"""
+    from playwright.sync_api import expect, sync_playwright
+    from test_design import RULES
+    from test_ledger import CHANGE, book
+
+    with sync_playwright() as engine:
+        browser = engine.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page(viewport=dict(width=width, height=870))
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.set_default_timeout(9000)
+        page.goto(site)
+
+        def submit(path: str, **payload: object) -> dict[str, object] | int:
+            """从真实项目接口准备可回看的申请及资料。"""
+            response = page.request.post(site + "/api/v1" + path, data=payload)
+            assert response.ok, response.text()
+            return response.json()
+
+        submit("/feasibility/constraint-sets", **RULES)
+        change = submit("/changes", **CHANGE)
+        base = submit("/estimates", **book())
+        selected = submit("/estimates", **book(120, 210), change_id=change["id"])
+        cost = submit(f"/estimates/{selected['id']}/cost", baseline_id=base["id"])
+        page.request.patch(
+            site + "/api/v1/changes/1",
+            data=dict(analysis_ids=[cost["id"]], specialists=["cost"]),
+        )
+        job = submit("/changes/1/runs")
+        page.locator("#ev-open").click()
+        pane = page.locator("#ev")
+
+        def press(kind: str) -> None:
+            """按已接入的业务动作选择入口。"""
+            pane.locator(f'[data-ev="{kind}"]').first.click()
+
+        def proof(kind: str) -> None:
+            """检查表单动作和提示关联。"""
+            pane.locator(f'[data-proof="{kind}"]').first.click()
+
+        press("cases")
+        expect(pane.get_by_role("button", name="新增样本")).to_be_visible()
+        press("add")
+        pane.locator("#ev-kind").select_option("cost")
+        proof_area = pane.locator("#ev-preview")
+        press("source-proof")
+        expect(proof_area).to_contain_text("5200")
+        pane.locator("#ev-status").select_option(index=3)
+        press("save")
+        expect(pane.locator("[name=sample]")).to_have_count(1)
+        press("launch")
+        expect(pane).to_contain_text("100.0%")
+        press("exit")
+        page.reload()
+        page.locator('[data-change="1"]').first.click()
+        page.locator('#dc-detail [data-ev="scenarios"]').click()
+        expect(pane.locator("#ev-chain select")).to_have_value(job["id"])
+        pane.locator("#ev-chain [name=name]").fill("外墙材料")
+        pane.locator("#ev-chain [name=note]").fill("核算工程量及缺项")
+        pane.locator("[name=sampleId]").check()
+        proof("register")
+        expect(pane).to_contain_text("已登记场景")
+        proof("replay")
+        expect(pane).to_contain_text("需核查")
+        expect(pane).to_contain_text("不登记业务决定")
+        pane.locator("[data-proof=replay]").last.click()
+        expect(pane.locator("#ev-contrast option")).to_have_count(2)
+        pane.locator("#ev-contrast").select_option("1")
+        proof("compare")
+        expect(pane.locator("#ev-contrast")).to_have_value("1")
+        with page.expect_download() as dl:
+            proof("save")
+        assert json.loads(dl.value.path().read_text(encoding="utf8"))["previous"] == 1
+        press("coverage")
+        form = pane.locator("#ev-fit")
+        form.locator("[name=name]").fill("核对外墙材料")
+        form.locator("[name=inputs]").fill("设计依据")
+        form.locator("[name=purpose]").fill("核算替代方案")
+        form.locator("[name=measure]").fill("单次用时")
+        form.locator("[name=manual]").fill("30")
+        proof("screen")
+        expect(pane).to_contain_text("优先分")
+        expect(pane).to_contain_text("核对外墙材料")
+        with page.expect_download():
+            pane.locator('a[href$="roadmap/export"]').click()
+        press("local")
+        proof("open-issues")
+        expect(pane.locator("#ev-evidence-output")).to_contain_text("台账")
+        pane.locator("form").nth(1).locator("select").select_option(index=1)
+        proof("planning-constraints")
+        expect(pane.locator("#ev-evidence-output")).to_contain_text(RULES["name"])
+        pane.locator("form").last.locator("select").select_option(index=1)
+        pane.locator("[name=code]").fill("P1")
+        proof("facade-cost-movement")
+        expect(pane.locator("#ev-evidence-output")).to_contain_text("5200")
+        assert pane.evaluate("el=>el.scrollWidth <= el.clientWidth+1")
         assert not errors
         browser.close()

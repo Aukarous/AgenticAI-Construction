@@ -20,6 +20,7 @@
     events: '追踪记录',
     pilots: '个人试点',
     plan: '路线图',
+    scenarios:'变更推演', coverage:'试用筛选', local:'本机查询',
   };
   const panel = document.createElement('dialog');
   panel.id = 'ev';
@@ -65,6 +66,7 @@
     el('nav').innerHTML = Object.entries(tabs)
       .map(([k, t]) => btn(k, t, '', tab === k))
       .join('');
+    body.onclick=null;
     body.innerHTML = view;
     body.scrollTop = 0;
   }
@@ -115,6 +117,8 @@
         (!selected.subject || key === 'planning' || selected.subject === v.subject),
     );
     if (item) el('#ev-source').value = item[0];
+    const inspect=el('#ev-business');
+    if(inspect)inspect.hidden=!['bim','cost','carbon','procurement'].includes(key);
     el('#ev-status').innerHTML = options(catalog.find((c) => c.key === key).labels.map((t) => [t, t]));
     el('#ev-text').hidden = key !== 'planning';
     el('#ev-text textarea').value = selected?.subject || sources[el('#ev-source').value]?.subject || '';
@@ -140,10 +144,12 @@
       `<h3>${sample?.id ? '修订样本 #' + sample.id : '登记独立预期'}</h3>
      <label>工作流<select id="ev-kind">${selectFlow()}</select></label>
      <label>业务依据<select id="ev-source"></select></label>
+     <div id="ev-business" hidden>${btn('source-proof','查看业务版本及依据')}<div id="ev-preview"></div></div>
      <label id="ev-text">资料原句<textarea maxlength="1000"></textarea></label>
      <label>本人核定结论<select id="ev-status"></select></label>
      <label>其他判据（JSON，可选）<textarea id="ev-extra" placeholder='{"sources":[1]}'></textarea></label>
-     <label>数值绝对容差<input type="number" min="0" step="any" id="ev-tolerance" value="${sample?.tolerance || 0}"></label>
+     <label>分字段容差（JSON，单位须匹配，编号与条款按原值核对）<textarea id="ev-limits" placeholder='{"metrics.fan.mean":{"absolute":1,"unit":"%"}}'>${html(JSON.stringify(sample?.limits||{}))}</textarea></label>
+     <label>兼容旧样本的测量值容差<input type="number" min="0" step="any" id="ev-tolerance" value="${sample?.tolerance || 0}"></label>
      ${btn('save', '保存样本', sample?.id || '', true)}`,
     );
     if (sample?.workflow) el('#ev-kind').value = sample.workflow;
@@ -167,6 +173,7 @@
   }
   async function result(id, prev) {
     const tag = sequence;
+    prev=prev?Number(prev):null;
     const path = '/evaluation/runs/' + id;
     const r = await api(path);
     if (tag !== sequence) return;
@@ -180,8 +187,8 @@
     const s = r.summary;
     render(
       'runs',
-      `<h3>回放 #${id} · ${html(r.version)}</h3><p>${html(r.problem)}</p>
-    <p>通过 ${s.passed} / ${s.count} · 通过率 ${percent(s.rate)} · 关键误放 ${s.critical}（${percent(s.unsafe_rate)}） · 缺证 ${s.missing} · 计算错误 ${s.errors} · 规则用时 ${s.elapsed_ms} ms</p>
+      `<h3>回放 #${id} · ${html(r.version)}</h3><p>对照 · ${details.previous ? "回放 #"+details.previous+" · "+html(details.previous_rule) : "冻结基线"}</p><p>${html(r.problem)}</p>
+    <p>通过 ${s.passed} / ${s.count} · 通过率 ${percent(s.rate)} · 关键误放 ${s.critical} / ${s.should_block}（${s.should_block ? percent(s.unsafe_rate) : "未覆盖"}） · 错引 ${s.evidence_errors} · 数值或判据差异 ${s.value_errors} · 缺证 ${s.missing} · 计算错误 ${s.errors} · 规则用时 ${s.elapsed_ms} ms</p>
     ${trace(r.trace)}${btn('again', '再次回放', id)}${r.status === 'done' ? btn('download', '导出 JSON', id) + btn('pilot', '记录试点', id) : ''}
     <label>对照版本<select id="ev-prev">${options([['', '冻结基线'], ...jobs.filter((j) => j.id !== +id && j.status === 'done').map((j) => [j.id, progress(j)])])}</select></label>
     ${btn('diff', '对比版本', id)}<p>本轮缺少的样本 · ${html(details.removed.join('、') || '无')}</p>
@@ -196,7 +203,14 @@
       })
       .join('')}`,
     );
-    el('#ev-prev').value = prev || '';
+    el('#ev-prev').value = details.previous || '';
+    const url = new URL(location.href);
+    url.searchParams.set('evaluation',id);
+    if(details.previous) url.searchParams.set('previous',details.previous);
+    else url.searchParams.delete('previous');
+    history.replaceState(history.state,'',url);
+    const download=el('[data-ev=download]');
+    if(download)download.dataset.previous=details.previous||'';
     // 把原始输入、规则差异及人工判据放在同一条证据链上。
     for (const section of body.querySelectorAll('section')) {
       const sample = section.querySelector('[data-ev=inspect]')?.dataset.id;
@@ -272,15 +286,27 @@
   }
   async function navigate(k, id, selected) {
     clearTimeout(timer);
-    sequence++;
+    const request = ++sequence;
     notice.textContent = '';
     try {
       if (!panel.open) {
         panel.showModal();
-        await refresh();
+        if (!(k in tabs)) await refresh();
       }
       if (k in tabs) {
+        // 离开报告后刷新不应重新打开先前的对照结果。
+        // 卡片和样本列表都有登记按钮。切换时立即撤下旧入口，防止误选上一页的流程。
+        body.replaceChildren();
+        const address=new URL(location.href);
+        address.searchParams.delete('evaluation');
+        address.searchParams.delete('previous');
+        history.replaceState(history.state,'',address);
         await refresh();
+        if (request !== sequence) return;
+        if (['scenarios', 'coverage', 'local'].includes(k)) {
+          await window.showEvidence(k, { api, post, html, raw, btn, render, options, samples, flows, name, trace, runId: id });
+          return;
+        }
         if (k === 'events') {
           const events = await api('/traces');
           render(
@@ -312,6 +338,7 @@
         );
         return;
       }
+      if(k==='reopen')return await result(id,ref.get('previous'));
       if (k === 'add') return await form(selected || { workflow: id });
       if (k === 'inspect' || k === 'edit') {
         const v = await api('/evaluation/cases/' + id);
@@ -326,6 +353,14 @@
         );
         return;
       }
+      if (k === 'source-proof') {
+        const chosen=sources[el('#ev-source').value];
+        if(!chosen)throw Error('请先完成对应业务报告');
+        const data=await api('/evaluation/sources/'+chosen.workflow+'/'+chosen.id);
+        el('#ev-preview').innerHTML=raw('核对资料与关联版本',data);
+        el('#ev-preview details').open=true;
+        return;
+      }
       if (k === 'save') {
         const source = sources[el('#ev-source').value];
         if (!source) throw Error('请先登记对应业务记录');
@@ -338,7 +373,7 @@
           subject: source.workflow === 'planning' ? el('#ev-text textarea').value : source.subject || '',
           parent: +id || null,
           expected: { ...extra, status: el('#ev-status').value },
-          tolerance: +el('#ev-tolerance').value,
+          tolerance: +el('#ev-tolerance').value, limits:JSON.parse(el('#ev-limits').value||'{}'),
         });
         return await navigate('cases');
       }
@@ -384,7 +419,8 @@
       }
       if (k === 'download') {
         const a = document.createElement('a');
-        a.href = '/api/v1/evaluation/runs/' + id + '/export';
+        const prev=el('[data-ev=download]').dataset.previous;
+        a.href = '/api/v1/evaluation/runs/' + id + '/export'+(prev?'?previous='+prev:'');
         a.download = 'report.json';
         a.click();
         return;
@@ -418,6 +454,7 @@
     );
   });
   panel.addEventListener('change', (event) => {
+    if (['ev-kind','ev-source'].includes(event.target.id)&&el('#ev-preview'))el('#ev-preview').replaceChildren();
     if (event.target.id === 'ev-kind') chooseSource();
     if (event.target.id === 'ev-source')
       el('#ev-text textarea').value = sources[event.target.value]?.subject || '';
@@ -426,5 +463,10 @@
     clearTimeout(timer);
     sequence++;
     body.replaceChildren();
+    const url=new URL(location.href);
+    url.searchParams.delete('evaluation');url.searchParams.delete('previous');
+    history.replaceState(history.state,'',url);
   });
+  const ref=new URLSearchParams(location.search);
+  if (/^[1-9]\d*$/.test(ref.get('evaluation')||'')) navigate('reopen',ref.get('evaluation'));
 })();

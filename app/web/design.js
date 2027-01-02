@@ -671,6 +671,8 @@
       grid.id='ds-results';
     }
     if (r.kind === 'comparison')
+      body.insertAdjacentHTML('beforeend',d.rows.map(row=>'<button data-sample="design" data-source="'+Number(id)+'" data-subject="'+e(row.name)+'">加入评测 · '+e(row.name)+'</button>').join(''));
+    if (r.kind === 'comparison')
       body
         .querySelector('#ds-results')
         .querySelectorAll('tbody tr')

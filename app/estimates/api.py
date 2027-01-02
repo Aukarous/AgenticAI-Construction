@@ -163,20 +163,9 @@ def ledger_router(repo: Repository) -> APIRouter:
             result = evaluate(key, package, Offers.model_validate(bids["data"]))
             source = fetch(db, package.estimate_id, "estimate") if package.estimate_id else None
             if source:
-                result["reference"] = references(
-                    Estimate.model_validate(source["data"]), package.line_code
-                )
-                for offer in result["rows"]:
-                    budget = result["reference"]["budget"]
-                    carbon = result["reference"]["carbon_per_unit"]
-                    offer["cost_delta"] = (
-                        offer["total"] - budget if budget is not None else None
-                    )
-                    offer["carbon_delta"] = (
-                        offer["carbon"] - carbon
-                        if carbon is not None and offer["carbon"] is not None
-                        else None
-                    )
+                from app.evaluation.professional import link_budget
+
+                link_budget(result, Estimate.model_validate(source["data"]), package.line_code)
             data = dict(
                 rule_version="1.0",
                 package=row,

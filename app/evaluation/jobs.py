@@ -18,15 +18,29 @@ def rule_version() -> str:
     import hashlib
     from pathlib import Path
 
+    from app.checks import engine
     from app.design import service
-    from app.evaluation import replay, store
+    from app.evaluation import professional, replay, store
     from app.fabrication import monitor as manufacturing
     from app.feasibility import evidence
     from app.operations import monitor
-    from app.tools import massing, site
+    from app.tools import bids, ledger, massing, site
 
     digest = hashlib.sha256()
-    for module in (service, evidence, monitor, manufacturing, massing, site, replay, store):
+    for module in (
+        service,
+        evidence,
+        monitor,
+        manufacturing,
+        massing,
+        site,
+        replay,
+        store,
+        professional,
+        bids,
+        ledger,
+        engine,
+    ):
         if module.__file__:
             digest.update(Path(module.__file__).read_bytes().replace(b"\r\n", b"\n"))
     return "本地规则 · " + digest.hexdigest()[:12]
@@ -76,6 +90,8 @@ def explain(repo: Repository, case: Data, actual: Data, tid: int) -> str:
         versions = [
             r["version"] for r in source["run"]["constraints"]["rules"] if r.get("version")
         ]
+    elif case["workflow"] == "bim":
+        versions = source["versions"]
     bind("工程建议", versions, str(tid))
     return chat(
         repo.settings,
@@ -126,13 +142,11 @@ def process(repo: Repository, key: int) -> None:
         delta = []
         critical = False
         try:
-            actual = calculate(case["workflow"], case["snapshot"])
-            delta = differences(case["expected"], actual, case["tolerance"])
+            actual = json.loads(dumps(calculate(case["workflow"], case["snapshot"])))
+            delta = differences(
+                case["expected"], actual, case["tolerance"], limits=case["limits"]
+            )
             critical = actual["status"] in PASS and case["expected"]["status"] not in PASS
-            if actual["status"] in PASS and any(
-                d["field"].startswith(("sources", "missing", "terms")) for d in delta
-            ):
-                critical = True
         except Exception as exc:
             # 不把资料片段或外部服务异常原文回显给客户端。
             problem = "计算失败 · " + type(exc).__name__
@@ -193,11 +207,15 @@ def process(repo: Repository, key: int) -> None:
 
 def resume(repo: Repository) -> None:
     """本机启动恢复中断任务。外部整理有计费可能，中断时留给本人重新发起。"""
+    from app.evaluation.scenarios import initialize
     from app.evaluation.store import SCHEMA
+    from app.portfolio.screening import DDL
 
     with repo.transaction(write=True) as db:
         for sql in SCHEMA:
             db.execute(sql)
+        initialize(db)
+        db.execute(DDL)
         db.execute("""UPDATE evaluation_runs SET status='failed',problem='模型评测中断，请手动重跑'
                       WHERE status IN ('queued','running') AND explain=1""")
         db.execute(

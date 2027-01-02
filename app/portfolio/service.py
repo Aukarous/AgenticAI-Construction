@@ -34,6 +34,31 @@ SOURCES = {
 }
 
 
+SOURCES.update(
+    dict(
+        bim=(
+            "工程审查",
+            "已完成的模型及规则快照",
+            "逐构件核对规则和缺失依据",
+            "不替代正式签认",
+        ),
+        carbon=(
+            "材料碳核算",
+            "材料量、因子及基准边界",
+            "比较排放、单位和因子依据",
+            "边界不一致不比较",
+        ),
+        cost=("工程造价", "清单、单价和基准", "复核清单行、暂列及量价差", "缺项不报完整总额"),
+        procurement=(
+            "采购评估",
+            "采购包、基准和同批报价",
+            "重算准入、评分和并列名次",
+            "只供比选，不授标",
+        ),
+    )
+)
+
+
 class Pilot(Input):
     """同一组样本按每件耗时比较，阈值由个人调整。"""
 
@@ -119,7 +144,26 @@ def assess(db: DB, p: Pilot) -> Data:
         raise ChangeError("请选择该流程已完成的评测")
     stats = summary(cases)
     benefit = round(100 * (1 - p.review / p.manual), 3) if p.manual else None
-    if not p.risk_ok or stats["critical"]:
+    if (
+        not p.risk_ok
+        or stats["critical"]
+        or any(
+            d["field"].startswith(
+                (
+                    "sources",
+                    "terms",
+                    "checks",
+                    "shortlist",
+                    "ranking",
+                    "objects",
+                    "suppliers",
+                    "findings",
+                )
+            )
+            for row in cases
+            for d in row["delta"]
+        )
+    ):
         choice, why, task = "停用", "风险不可接受或存在关键误放", "排查误放样本并重新验证边界"
     elif benefit is None:
         choice, why, task = "补测", "缺少基线", "补录人工单件用时"

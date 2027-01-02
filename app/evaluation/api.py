@@ -5,6 +5,7 @@ import json
 from fastapi import APIRouter, BackgroundTasks, Response
 
 from app.changes.schemas import ChangeError
+from app.evaluation import professional
 from app.evaluation.jobs import enqueue, execute
 from app.evaluation.replay import TITLES, version_diff
 from app.evaluation.store import Case, Launch, create, detail, entry, trace
@@ -14,8 +15,15 @@ from app.repository import Repository
 
 
 def router_for(repo: Repository) -> APIRouter:
-    """四类入口沿用本机权限；导出和回看可定位同一轮依据。"""
+    """各业务入口沿用本机权限；导出和回看可定位同一轮依据。"""
+    from app.evaluation.local import local_router
+    from app.evaluation.scenarios import scenario_router
+    from app.portfolio.screening import portfolio_router
+
     router = APIRouter(tags=["工作流与评测"])
+    router.include_router(local_router(repo))
+    router.include_router(scenario_router(repo))
+    router.include_router(portfolio_router(repo))
 
     @router.get("/workflows")
     def workflows() -> list[Data]:
@@ -35,7 +43,7 @@ def router_for(repo: Repository) -> APIRouter:
     def sources() -> list[Data]:
         """仅提供可定位的原始结果索引，避免复制全文到选项。"""
         with repo.transaction() as db:
-            result = []
+            result = professional.sources(db)
             for row in db.execute("""SELECT id,title,kind FROM field_records WHERE kind IN
                                      ('fm_diagnosis','fab_run') ORDER BY id DESC"""):
                 result.append(
@@ -45,11 +53,17 @@ def router_for(repo: Repository) -> APIRouter:
                         workflow="equipment" if row[2] == "fm_diagnosis" else "manufacturing",
                     )
                 )
-            for key, payload in db.execute(
-                "SELECT id,payload FROM ledger_versions WHERE kind='batch' ORDER BY id DESC"
+            for key, category, payload in db.execute(
+                "SELECT id,kind,payload FROM ledger_versions WHERE kind IN ('batch','comparison') ORDER BY id DESC"
             ):
                 result.extend(
-                    dict(id=key, title=r["name"], workflow="design", subject=r["name"])
+                    dict(
+                        id=key,
+                        title=("比选 · " if category == "comparison" else "批次 · ")
+                        + r["name"],
+                        workflow="design",
+                        subject=r["name"],
+                    )
                     for r in json.loads(payload)["rows"]
                 )
             for key, version, raw in db.execute(
@@ -66,11 +80,19 @@ def router_for(repo: Repository) -> APIRouter:
                 )
             return result
 
+    @router.get("/evaluation/sources/{kind}/{key}")
+    def provenance(kind: str, key: int) -> Data:
+        """只查当前专业、编号和证据版本，不执行新测算。"""
+        if kind not in professional.SPECIAL:
+            raise ChangeError("请选择模型、造价、材料碳或采购版本")
+        with repo.transaction() as db:
+            return professional.capture(db, kind, key, repo)
+
     @router.post("/evaluation/cases")
     def capture(item: Case) -> Data:
         """冻结业务输入或登记预期修订。"""
         with repo.transaction(write=True) as db:
-            return create(db, item)
+            return create(db, item, repo)
 
     @router.get("/evaluation/cases")
     def cases() -> list[Data]:
@@ -123,7 +145,9 @@ def router_for(repo: Repository) -> APIRouter:
         """按输入摘要跨标注版本配对，分列新增、缺失及实际变化。"""
         with repo.transaction() as db:
             current = detail(db, key)
-            other = detail(db, previous) if previous else None
+            other = detail(db, previous) if previous is not None else None
+            if other and (other["status"] != "done" or previous == key):
+                raise ChangeError("请选另一轮已完成的报告")
             base = {r["digest"]: r for r in other["results"]} if other else {}
             changes = []
             for r in current["results"]:
@@ -151,20 +175,23 @@ def router_for(repo: Repository) -> APIRouter:
             return dict(
                 run=key,
                 previous=previous,
+                previous_rule=other["version"] if other else None,
+                rule=current["version"],
                 rows=changes,
                 removed=[x["sample"] for x in base.values()],
             )
 
     @router.get("/evaluation/runs/{key}/export")
-    def export(key: int) -> Response:
+    def export(key: int, previous: int | None = None) -> Response:
         """下载纯数据包，文件正文不含业务附件或服务凭据。"""
         job = report(key)
         if job["status"] != "done":
             raise ChangeError("请等待回放完成", 409)
+        comparison = diff(key, previous)
         with repo.transaction(write=True) as db:
-            tid = trace(db, "导出评测", dict(run=key, origin=job["trace"]))
+            tid = trace(db, "导出评测", dict(run=key, origin=job["trace"], previous=previous))
         return Response(
-            json.dumps(dict(report=job, diff=diff(key), trace=tid), ensure_ascii=False),
+            json.dumps(dict(report=job, diff=comparison, trace=tid), ensure_ascii=False),
             media_type="application/json",
             headers={"Content-Disposition": f"attachment; filename=evaluation-{key}.json"},
         )

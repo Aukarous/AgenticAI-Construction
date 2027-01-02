@@ -542,7 +542,17 @@
       await refresh();
       if (k === 'view') render('issues');
     }
-    if (['archive', 'issues'].includes(k)) await refresh();
+    if (['archive', 'issues'].includes(k)) {
+      // 新列表就绪前移除旧记录入口，防止用户点击上一页同名的“查看”。
+      const previous = body.firstElementChild;
+      if (previous) previous.hidden = true;
+      try {
+        await refresh();
+      } catch (error) {
+        if (previous) previous.hidden = false;
+        throw error;
+      }
+    }
     if (k in home || k in build || k in shared) {
       render(k);
       return;

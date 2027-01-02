@@ -45,6 +45,16 @@ def test_group_and_version(tmp_path: Path) -> None:
         assert report["valid"] and report["status"] == "done", report.get("error")
         findings = c.get(path + "/findings?severity=high").json()
         assert len(findings) == 1 and len(findings[0]["evidence"]) == 3
+        frozen = c.post(
+            "/api/v1/evaluation/cases",
+            json=dict(workflow="bim", source=1, expected=dict(status="发现")),
+        )
+        assert frozen.is_success, frozen.text
+        proof = frozen.json()
+        assert proof["baseline"]["objects"] == ["M1", "M2", "M3"]
+        snap = c.post("/api/v1/evaluation/runs", json=dict(cases=[proof["id"]])).json()
+        assert c.get(f"/api/v1/evaluation/runs/{snap['id']}").json()["summary"]["passed"] == 1
+        assert len(c.get(path + "/findings").json()) == 1
         assert len(c.get(path + "/events").json()) == 4
         url = API + "/findings/1/review"
         assert (

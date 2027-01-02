@@ -85,6 +85,35 @@ def test_cost_and_changes(client: TestClient) -> None:
     run = post(c, BASE + "/changes/1/runs")
     report = c.get(BASE + "/runs/" + run["id"]).json()
     assert "5200" in report["findings"]["cost"]["finding"]
+    for flow, source in [("cost", 3), ("carbon", 4)]:
+        sample = post(
+            c,
+            BASE + "/evaluation/cases",
+            workflow=flow,
+            source=source,
+            expected={"status": "超支" if flow == "cost" else "增加"},
+        )
+        assert sample["baseline"]["delta"] == ("5200.00" if flow == "cost" else "9.00")
+        assert sample["baseline"]["movement"] or flow == "carbon"
+    local = c.get(BASE + "/local/facade-cost-movement?version=3&code=P1")
+    assert local.is_success and float(local.json()["total"]) == 5200, local.text
+    sim = post(
+        c,
+        BASE + "/evaluation/scenarios",
+        name="幕墙材料替代",
+        change=1,
+        run=report["id"],
+        samples=[1, 2],
+        note="比较材料变动",
+    )
+    before = c.get(BASE + "/runs/" + report["id"]).json()
+    root = BASE + f"/evaluation/scenarios/{sim['id']}"
+    first = post(c, root + "/runs")
+    assert len(first["stages"]) == 2 and first["problems"]
+    other = post(c, root + "/runs")
+    delta = c.get(root + f"/evidence?run={other['id']}&previous={first['id']}")
+    assert delta.is_success and not delta.json()["changes"], delta.text
+    assert c.get(BASE + "/runs/" + report["id"]).json() == before
     assert "9.00" in report["findings"]["sustainability"]["finding"]
     post(c, BOOKS, **book(120, 999))
     assert c.get(BASE + "/analyses/3/export").json() == result
@@ -156,6 +185,15 @@ def test_bids(client: TestClient) -> None:
     rows = result["data"]["result"]["rows"]
     assert [r["rank"] for r in rows] == [1, 1, None, None]
     assert rows[0]["score"] == "57.50"
+    sample = post(
+        c,
+        BASE + "/evaluation/cases",
+        workflow="procurement",
+        source=result["id"],
+        expected=dict(status="缺证"),
+    )
+    assert set(sample["baseline"]["shortlist"]) == {"丁", "甲"}
+    assert sample["baseline"]["suppliers"] == rows
     assert rows[0]["cost_delta"] == "-19500.00"
     ref = c.get(BOOKS + "/1/reference", params={"code": "P1"}).json()
     assert ref["budget"] == "20000.00" and ref["carbon_per_unit"] == "0.45"

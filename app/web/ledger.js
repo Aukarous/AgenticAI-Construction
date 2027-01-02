@@ -510,7 +510,7 @@
       }
       ${linked ? '<h3>清单参照 · ' + esc(d.package.data.line_code) + '</h3>' + grid([linked]) : ''}
       <h3>原始依据</h3>${evidence(d.estimate, '清单') + evidence(d.baseline, '基准') + evidence(d.package, '采购包') + evidence(d.bids, '报价')}
-      <div class="lg-line"><a class="btn primary" download href="/api/v1/analyses/${record.id}/export">导出 JSON</a>
+      <div class="lg-line"><button type="button" data-sample="${record.kind==='evaluation'?'procurement':record.kind}" data-source="${Number(record.id)}">加入评测</button><a class="btn primary" download href="/api/v1/analyses/${record.id}/export">导出 JSON</a>
       ${d.package ? action('revise', '修订报价', d.package.id, false, d.bids.id) : action('edit', '修订清单', d.estimate_id) + action('compare', '重新测算', d.estimate_id)}</div>`,
     );
   }

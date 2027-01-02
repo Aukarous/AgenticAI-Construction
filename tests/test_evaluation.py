@@ -25,6 +25,7 @@ def test_all_workflows(tmp_path: Path) -> None:
 
 def all_workflows(c: TestClient) -> None:
     """在临时项目内取得所有业务依据。"""
+    assert c.get(ROOT + "/workflows/coverage").is_success
     catalog = c.get(ROOT + "/workflows")
     assert catalog.is_success and len(catalog.json()) >= 10, catalog.text
     send(c, "/operations/assets/import", rows=[ASSET])
@@ -249,3 +250,131 @@ def test_model_audit_stays_optional(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         assert any(e.get("call") for e in timeline.json()["events"]), timeline.text
         assert "fixture" not in timeline.text
         assert c.get(ROOT + "/traces?workflow=equipment").json()
+
+
+def test_exact_and_unsafe() -> None:
+    """条款、引用和编号严格相等；分母提前由本人标注确定。"""
+    from app.evaluation.replay import LABELS, differences
+    from app.evaluation.store import summary
+
+    assert differences({"sources": [1001]}, {"sources": [1002]}, 1)
+    assert differences({"terms": [{"limit": 5}]}, {"terms": [{"limit": 6}]}, 5)
+    assert differences(
+        {"metrics": {"height": 5}},
+        {"metrics": {"height": 6}},
+        limits={"metrics.height": dict(unit="m", absolute=0.5)},
+    )
+    assert not differences(
+        {"metrics": {"height": 5}},
+        {"metrics": {"height": 6}},
+        limits={"metrics.height": dict(unit="m", absolute=1)},
+    )
+
+    def sample(flag: bool, miss: bool) -> Data:
+        """模拟已预先登记的样本。"""
+        return dict(
+            expected={"status": LABELS["equipment"][int(flag)]},
+            workflow="equipment",
+            actual={},
+            critical=miss,
+            problem="",
+            delta=[],
+            elapsed=0,
+        )
+
+    rows = [sample(True, i == 0) for i in range(10)]
+    assert summary(rows)["unsafe_rate"] == 0.1
+    assert summary(rows + [sample(False, False)])["unsafe_rate"] == 0.1
+    assert summary([sample(False, False)])["unsafe_rate"] is None
+
+
+def test_batch_context(tmp_path: Path) -> None:
+    """其他方向的专项条件不可从批次中脱落，导出沿用指定的对照。"""
+    from test_design import BRIEF, RULES, SITE
+
+    with TestClient(create_app(Settings(tmp_path / "batch.db", demo=True))) as c:
+        rules = {**RULES, "rules": [RULES["rules"][0], dict(**RULES["rules"][1], subject="乙")]}
+        run = send(
+            c,
+            "/feasibility/runs",
+            brief_id=send(c, "/feasibility/briefs", **BRIEF),
+            rules_id=send(c, "/feasibility/constraint-sets", **rules),
+            site_id=send(c, "/feasibility/sites/import", **SITE),
+        )
+        batch = send(
+            c, "/design/batches", run_id=run["id"], options=[dict(SEED, name=k) for k in "甲乙"]
+        )
+        x = send(
+            c,
+            "/evaluation/cases",
+            workflow="design",
+            source=batch["id"],
+            subject="甲",
+            expected=dict(status=batch["data"]["rows"][0]["group"]),
+        )
+        assert len(x["baseline"]["reasons"]) == 2
+        report = send(
+            c, "/design/comparisons", batch_id=batch["id"], names=["甲"], weights={"height": 2}
+        )
+        replay = send(
+            c,
+            "/evaluation/cases",
+            workflow="design",
+            source=report["id"],
+            subject="甲",
+            expected=dict(status=batch["data"]["rows"][0]["group"]),
+        )
+        assert replay["baseline"]["weights"] == {"height": 2}
+        assert list(replay["baseline"]["reasons"]) == ["甲"]
+        assert replay["baseline"]["ranking"] == report["data"]["ranking"]
+        a, b = [send(c, "/evaluation/runs", cases=[x["id"]])["id"] for _ in range(2)]
+        result = c.get(ROOT + f"/evaluation/runs/{b}/export?previous={a}").json()
+        assert (
+            result["diff"]["previous"] == a
+            and result["diff"]["rows"][0]["old"]["ranking"] == x["baseline"]["ranking"]
+        )
+
+
+def test_tools_and_trials(tmp_path: Path) -> None:
+    """候选筛选、修订和导出使用本机项目数据。查询不能打开写事务。"""
+    from test_design import RULES
+
+    config = Settings(tmp_path / "readonly.db", demo=True)
+    with TestClient(create_app(config)) as c:
+        key = send(c, "/feasibility/constraint-sets", **RULES)
+        choices = c.get(ROOT + "/evaluation/scenarios/sources")
+        assert choices.is_success and choices.json()["rules"][0]["id"] == key, choices.text
+        view = c.get(ROOT + f"/local/planning-constraints?version={key}")
+        assert view.is_success and len(view.json()["rows"]) == 2, view.text
+        records = c.get(ROOT + "/local/open-issues?as_of=2099-10-01")
+        assert records.is_success and records.json()["count"], records.text
+        assert all(x["status"] != "Closed" for x in records.json()["rows"])
+        assert c.post(ROOT + "/local/open-issues").status_code == 405
+        assert c.get(ROOT + "/local/planning-constraints?version=399999").status_code == 404
+        assert c.get(ROOT + "/local/facade-cost-movement?version=1").status_code == 404
+        assert c.get(ROOT + "/evaluation/scenarios").is_success
+        cov = c.get(ROOT + "/workflows/coverage").json()
+        assert len(cov["items"]) == 14 and len(cov["skills"]) == 8
+        sample = dict(workflow="planning", name="退界复核", monthly=5, risk=2, effort=3)
+        screen = send(c, "/pilots/screen", **sample)
+        assert not screen["eligible"] and len(screen["gaps"]) == 8
+        new = {
+            **sample,
+            "parent": screen["id"],
+            "inputs": "条件集",
+            "purpose": "核对",
+            "measure": "每项用时",
+            "manual": 5,
+            "skills": {cov["skills"][0]: 5},
+        }
+        next_one = send(c, "/pilots/screen", **new)
+        assert next_one["initial"] and len(next_one["gaps"]) == 7
+        assert c.post(ROOT + "/pilots/screen", json=new).status_code == 409
+        assert c.get(ROOT + "/traces/" + str(next_one["trace"])).is_success
+        fresh = c.get(ROOT + "/workflows/coverage").json()
+        assert len(fresh["history"]) == 2 and len(fresh["backlog"]) == 1
+        exported = c.get(ROOT + "/roadmap/export")
+        assert "技能" in exported.content.decode("utf-8-sig")
+        assert c.get(ROOT + "/evaluation/scenarios/802/evidence").status_code == 404
+    with TestClient(create_app(config), client=("10.0.0.2", 1008)) as remote:
+        assert remote.get(ROOT + "/local/open-issues").status_code == 403

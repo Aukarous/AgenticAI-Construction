@@ -180,3 +180,16 @@
 #ev pre {
   max-width: 100%;
 }
+
+#ev article form input[type=checkbox] {width:auto;}
+#ev article table {width:100%;border-collapse:collapse;text-align:left;}
+#ev article th,#ev article td {padding:9px;vertical-align:top;border-bottom:1px solid #d0e2e3;}
+#ev .evi-scroll {overflow:auto;}
+#ev .evi-scroll table {min-width:560px;}
+#ev .evi-panel {display:grid;gap:12px;}
+#ev .evi-panel h3 {margin-top:0;}
+#ev .evi-panel summary {padding:6px 0;}
+#ev pre {overflow-x:auto;}
+#ev nav {flex-shrink:0;}
+#ev .evi-report {padding:12px 16px;border-left:3px solid #24796f;background:#e4f6ef;}
+#ev .evi-warning {color:#a04318;background:#fff2e7;padding:12px;}

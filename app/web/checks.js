@@ -120,7 +120,7 @@
     const [run,steps]=await Promise.all([api(prefix),api(prefix+'/events')]);
     const report=inside('#rd-report');
     report.innerHTML=`<section><div class="rd-line"><h3>审查 #${currentId}</h3>${pill(run.valid?'版本有效':'依据已变化',!run.valid)}
-        ${run.status==='done'?btn('launch','发起关联复查',currentId)+btn('export','导出证据报告',currentId):''}
+        ${run.status==='done'?btn('launch','发起关联复查',currentId)+btn('export','导出证据报告',currentId)+'<button type="button" data-sample="bim" data-source="'+Number(currentId)+'">加入评测</button>':''}
         ${run.status==='failed'?btn('retry','重试',currentId):''}</div>
         <p>${esc(run.error||steps.map(e=>e.message).join(' → '))}</p>
         ${run.snapshot.map(s=>esc(s.code+' · '+s.revision)).join(' / ')}

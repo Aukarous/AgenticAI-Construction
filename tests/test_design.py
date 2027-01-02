@@ -97,6 +97,26 @@ def test_roundtrip(tmp_path: Path) -> None:
         assert post(c, link, pair)["id"] == change
         run = post(c, f"changes/{change}/runs", dict(agents=["planning_risk"]))
         assert run["context"]["analyses"]["planning_risk"]["id"]
+        case = post(
+            c,
+            "evaluation/cases",
+            dict(
+                workflow="design", source=result["id"], subject="5", expected={"status": "入围"}
+            ),
+        )
+        trial = post(
+            c,
+            "evaluation/scenarios",
+            dict(
+                name="替换方向",
+                change=change,
+                run=run["id"],
+                samples=[case["id"]],
+                note="同批次比选",
+            ),
+        )
+        evidence = post(c, f"evaluation/scenarios/{trial['id']}/runs", {})
+        assert not any("方向" in issue for issue in evidence["stages"][0]["issues"])
         post(c, "feasibility/briefs", {**BRIEF, "area": 12000})
         old = c.get("/api/v1/design/comparisons/" + str(result["id"])).json()
         assert old["data"] == result["data"]
